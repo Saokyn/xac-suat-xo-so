@@ -38,6 +38,11 @@ SUIT_CUPS = QColor("#2C6A7A")
 SUIT_SWORDS = QColor("#4A5560")
 SUIT_PENTS = QColor("#8A6A1F")
 
+# Nhãn từ khóa — "lá" (lá bài), không phải "là" (động từ).
+KW_UPRIGHT = "Từ khóa (lá xuôi)"
+KW_REVERSED = "Từ khóa (lá ngược)"
+BADGE_REVERSED = "Lá ngược"
+
 _ROMAN = (
     "0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
     "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX", "XXI",
@@ -528,7 +533,7 @@ class TarotCardFace(QWidget):
             p.drawRoundedRect(QRectF(br), 3, 3)
             p.setPen(QColor("white"))
             p.setFont(app_font(9, bold=True))
-            p.drawText(br, Qt.AlignCenter, "Lá ngược")
+            p.drawText(br, Qt.AlignCenter, BADGE_REVERSED)
 
     def _paint_face(self, p: QPainter, r: QRect):
         c = self.card or {}
@@ -598,7 +603,7 @@ class TarotSpreadSlot(QWidget):
         self.kw = QLabel("")
         self.kw.setWordWrap(True)
         self.kw.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
-        self.kw.setStyleSheet(f"color:{TEXT}; font-size:11px;")
+        self.kw.setStyleSheet(f"color:{TEXT}; font-size:12px; font-family: 'Noto Sans', 'Segoe UI', sans-serif;")
         self.kw.setMinimumHeight(40)
         v.addWidget(self.pos)
         v.addWidget(self.face, 0, Qt.AlignHCenter)
@@ -610,7 +615,7 @@ class TarotSpreadSlot(QWidget):
         c = drawn.card
         self.face.set_card(c, drawn.reversed)
         kw = c["reversed"] if drawn.reversed else c["upright"]
-        orient = "Từ khóa (lá ngược)" if drawn.reversed else "Từ khóa (lá xuôi)"
+        orient = KW_REVERSED if drawn.reversed else KW_UPRIGHT
         self.kw.setText(f"{orient}: {kw}")
 
 

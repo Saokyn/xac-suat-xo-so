@@ -8,7 +8,7 @@ Xuất bản: **Amli Kasa**. Không liên kết với Vietlott hay công ty xổ
 
 ## Cài đặt trên Windows
 
-1. Tải bộ cài mới nhất (`XacSuatXoSo-Setup-1.2.exe`) từ mục Releases của kho `Saokyn/xac-suat-xo-so`.
+1. Tải bộ cài mới nhất (`XacSuatXoSo-Setup-1.3.exe`) từ mục Releases của kho `Saokyn/xac-suat-xo-so`.
 2. Chạy bộ cài (không cần quyền Administrator). Cài vào `%LOCALAPPDATA%\Programs\XSXS`, tạo lối tắt Start Menu và tùy chọn trên Desktop.
 3. Bộ cài chưa ký số nên Windows SmartScreen có thể cảnh báo → **Thông tin thêm → Vẫn chạy**.
 

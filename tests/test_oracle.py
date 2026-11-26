@@ -134,5 +134,14 @@ class OracleCastTests(unittest.TestCase):
         self.assertEqual([r1.random() for _ in range(8)], [r2.random() for _ in range(8)])
 
 
+class OracleUiSpellingTests(unittest.TestCase):
+    def test_keyword_label_uses_la_bai_not_la_verb(self):
+        src = (ROOT / "xsxs" / "ui" / "oracle_widgets.py").read_text(encoding="utf-8")
+        self.assertIn("Từ khóa (lá xuôi)", src)
+        self.assertIn("Từ khóa (lá ngược)", src)
+        self.assertNotIn("Từ khóa (là xuôi)", src)
+        self.assertNotIn("Từ khóa (là ngược)", src)
+
+
 if __name__ == "__main__":
     unittest.main()
