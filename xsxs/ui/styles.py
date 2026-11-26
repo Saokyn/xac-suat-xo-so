@@ -81,8 +81,21 @@ QFrame#warn {{
     border-radius: 8px;
 }}
 QFrame#warn QLabel {{ color: {WARN_FG}; padding: 8px 12px; }}
-QScrollBar:vertical {{ width: 10px; background: transparent; }}
-QScrollBar::handle:vertical {{ background: #C8C5BC; border-radius: 4px; min-height: 30px; }}
+QScrollBar:vertical {{
+    width: 12px;
+    background: #EFEDE7;
+    margin: 0;
+    border-radius: 6px;
+}}
+QScrollBar::handle:vertical {{
+    background: #A8A59C;
+    border-radius: 6px;
+    min-height: 40px;
+}}
+QScrollBar::handle:vertical:hover {{ background: #8E8B82; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; width: 0; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+QScrollArea#page-scroll {{ background: transparent; border: none; }}
 
 QLabel#link {{ color: {ACCENT}; font-size: 12px; text-decoration: underline; }}
 QMenuBar {{

@@ -33,6 +33,7 @@ from xsxs.ui.software_update import SoftwareUpdateController
 from xsxs.ui.styles import STYLE
 from xsxs.ui.oracle import OraclePage
 from xsxs.ui.predict import PredictPage
+from xsxs.ui.scrollpage import wrap_page_scroll
 from xsxs.updater import update_all, update_to_today
 from xsxs.validate import ValidationError, date_iso_to_vn, parse_manual_lines
 
@@ -290,7 +291,7 @@ class MainWindow(QMainWindow):
         cl.setContentsMargins(12, 8, 12, 8)
         self.chart = FrequencyChart()
         cl.addWidget(self.chart)
-        v.addWidget(card, 1)
+        v.addWidget(card, 0)
         legend = QLabel(
             "Cột xanh: tần suất từng số 01–45. Cam: số xuất hiện nhiều nhất hoặc ít nhất trong phạm vi đang chọn. "
             "Đường nét đứt: kỳ vọng nếu mọi số đều nhau."
@@ -298,7 +299,7 @@ class MainWindow(QMainWindow):
         legend.setObjectName("subtitle")
         legend.setWordWrap(True)
         v.addWidget(legend)
-        return w
+        return wrap_page_scroll(w)
 
     def _tab_data(self):
         w = QWidget()
@@ -322,7 +323,8 @@ class MainWindow(QMainWindow):
         self.table.setColumnWidth(3, 160)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        v.addWidget(self.table, 1)
+        self.table.setMinimumHeight(32 + 28 * 12)
+        v.addWidget(self.table, 0)
 
         paste_l = QLabel("Nhập / dán tay khi nguồn lỗi (một hoặc nhiều dòng). Kỳ đã có sẽ không bị ghi đè.")
         paste_l.setObjectName("subtitle")
@@ -339,7 +341,7 @@ class MainWindow(QMainWindow):
         self.btn_add.clicked.connect(self.add_manual)
         row.addWidget(self.btn_add)
         v.addLayout(row)
-        return w
+        return wrap_page_scroll(w)
 
     def _tab_placeholder(self, title, lead, note):
         w = QWidget()

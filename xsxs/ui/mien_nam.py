@@ -37,6 +37,7 @@ from xsxs.db import (
 from xsxs.ui.chart import FrequencyChart
 from xsxs.ui.oracle import OraclePage
 from xsxs.ui.predict import PredictPage
+from xsxs.ui.scrollpage import wrap_page_scroll
 from xsxs.validate import ValidationError, date_iso_to_vn, parse_date
 from xsxs.xsmn_parse import PRIZE_ORDER, validate_station_prizes
 from xsxs.xsmn_stations import canon_station
@@ -203,7 +204,7 @@ class MienNamPage(QTabWidget):
         cl.setContentsMargins(12, 8, 12, 8)
         self.chart = FrequencyChart()
         cl.addWidget(self.chart)
-        v.addWidget(card, 1)
+        v.addWidget(card, 0)
         legend = QLabel(
             "Mỗi cột là một lô tô 00–99 (2 số cuối của giải). Cam: xuất hiện nhiều nhất hoặc ít nhất. "
             "Đường nét đứt: kỳ vọng nếu mọi lô đều nhau."
@@ -211,7 +212,7 @@ class MienNamPage(QTabWidget):
         legend.setObjectName("subtitle")
         legend.setWordWrap(True)
         v.addWidget(legend)
-        return w
+        return wrap_page_scroll(w)
 
     def _tab_data(self) -> QWidget:
         w = QWidget()
@@ -249,7 +250,8 @@ class MienNamPage(QTabWidget):
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        v.addWidget(self.table, 1)
+        self.table.setMinimumHeight(32 + 24 * 12)
+        v.addWidget(self.table, 0)
 
         paste_l = QLabel("Nhập / dán tay một đài trong một ngày (dòng đầu: ngày, tên đài; các dòng G8: … GDB: …).")
         paste_l.setObjectName("subtitle")
@@ -271,7 +273,7 @@ class MienNamPage(QTabWidget):
         btn.clicked.connect(self.add_manual)
         row.addWidget(btn)
         v.addLayout(row)
-        return w
+        return wrap_page_scroll(w)
 
     def _set_range(self, days):
         self._range_days = days

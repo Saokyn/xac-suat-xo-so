@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QTableView,
     QTextEdit,
     QVBoxLayout,
@@ -28,7 +29,10 @@ from xsxs.predict import (
     predict_mega,
     predict_mn,
 )
+from xsxs.predict_gdb6 import load_gdb6_sample, make_view
 from xsxs.ui.chart import FrequencyChart
+from xsxs.ui.gdb6 import Gdb6Panel
+from xsxs.ui.scrollpage import wrap_page_scroll
 from xsxs.xsmn_stations import CODE_TO_NAME
 
 
@@ -122,13 +126,15 @@ class _ComputeWorker(QThread):
         try:
             conn = connect(self.db_path)
             try:
+                gdb6 = None
                 if self.kind == "mega":
                     bundle = predict_mega(conn)
                 else:
                     bundle = predict_mn(conn, gdb_only=self.gdb_only)
+                    gdb6 = load_gdb6_sample(conn)
             finally:
                 conn.close()
-            self.ok.emit(bundle)
+            self.ok.emit((bundle, gdb6))
         except Exception as e:
             self.fail.emit(str(e))
 
@@ -143,8 +149,12 @@ class PredictPage(QWidget):
         self._bundle: PredictBundle | None = None
         self._worker = None
         self._gdb_only = True
-        v = QVBoxLayout(self)
-        v.setContentsMargins(0, 8, 0, 0)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        inner = QWidget()
+        v = QVBoxLayout(inner)
+        v.setContentsMargins(0, 8, 8, 28)
         v.setSpacing(8)
 
         note = QLabel(HONEST_NOTE)
@@ -156,6 +166,7 @@ class PredictPage(QWidget):
         top = QHBoxLayout()
         self.head = QLabel("Mô hình dự đoán")
         self.head.setStyleSheet("font-weight: 600; font-size: 14px;")
+        self.head.setWordWrap(True)
         top.addWidget(self.head, 1)
         if kind == "mn":
             self.scope = QComboBox()
@@ -163,28 +174,33 @@ class PredictPage(QWidget):
             self.scope.addItem("Lô 2 số mọi giải", False)
             self.scope.currentIndexChanged.connect(self._on_scope)
             top.addWidget(self.scope)
+        self.btn_run = QPushButton("Tính lại")
+        self.btn_run.clicked.connect(self.recompute)
+        top.addWidget(self.btn_run)
+        v.addLayout(top)
+
+        filters = QHBoxLayout()
         self.wd_box = QComboBox()
-        self.wd_box.setMinimumWidth(120)
+        self.wd_box.setMinimumWidth(110)
         self.wd_box.currentIndexChanged.connect(self._on_selector)
-        top.addWidget(QLabel("Thứ:"))
-        top.addWidget(self.wd_box)
+        filters.addWidget(QLabel("Thứ:"))
+        filters.addWidget(self.wd_box)
         if kind == "mn":
             self.st_box = QComboBox()
-            self.st_box.setMinimumWidth(140)
+            self.st_box.setMinimumWidth(230)
+            self.st_box.setSizeAdjustPolicy(QComboBox.AdjustToContents)
             self.st_box.currentIndexChanged.connect(self._on_selector)
-            top.addWidget(QLabel("Đài:"))
-            top.addWidget(self.st_box)
+            filters.addWidget(QLabel("Đài:"))
+            filters.addWidget(self.st_box)
         self.model_box = QComboBox()
+        self.model_box.setMinimumWidth(180)
         for key, label in _CHART_ITEMS:
             if kind != "mn" and key == "station":
                 continue
             self.model_box.addItem(label, key)
         self.model_box.currentIndexChanged.connect(self._on_model)
-        top.addWidget(self.model_box)
-        self.btn_run = QPushButton("Tính lại")
-        self.btn_run.clicked.connect(self.recompute)
-        top.addWidget(self.btn_run)
-        v.addLayout(top)
+        filters.addWidget(self.model_box, 1)
+        v.addLayout(filters)
 
         self.sub = QLabel("Bấm «Tính lại» hoặc mở tab này để tính trên dữ liệu hiện có.")
         self.sub.setObjectName("subtitle")
@@ -193,6 +209,9 @@ class PredictPage(QWidget):
 
         self.picks = QLabel("")
         self.picks.setWordWrap(True)
+        self.picks.setTextFormat(Qt.RichText)
+        self.picks.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.picks.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         v.addWidget(self.picks)
 
         card = QFrame()
@@ -200,9 +219,10 @@ class PredictPage(QWidget):
         cl = QVBoxLayout(card)
         cl.setContentsMargins(12, 8, 12, 8)
         self.chart = FrequencyChart()
-        self.chart.setMinimumHeight(200)
+        self.chart.setMinimumHeight(300)
+        self.chart.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         cl.addWidget(self.chart)
-        v.addWidget(card, 2)
+        v.addWidget(card, 0)
 
         mid = QHBoxLayout()
         left = QVBoxLayout()
@@ -220,19 +240,37 @@ class PredictPage(QWidget):
         self.table.setColumnWidth(0, 44)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
+        # ~12 rows visible, not squeezed — user cuộn trang để xem hết
+        row_h = 24
+        self.table.verticalHeader().setDefaultSectionSize(row_h)
+        table_min = 32 + row_h * 14
+        self.table.setMinimumHeight(table_min)
+        self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         left.addWidget(self.table, 1)
         mid.addLayout(left, 3)
 
         right = QVBoxLayout()
         rl = QLabel("Backtest walk-forward so với chọn ngẫu nhiên")
         rl.setStyleSheet("font-weight: 600;")
+        rl.setWordWrap(True)
         right.addWidget(rl)
         self.bt = QTextEdit()
         self.bt.setReadOnly(True)
         self.bt.setPlainText("Chưa tính.")
+        self.bt.setMinimumHeight(260)  # khoảng 12 dòng trở lên
+        self.bt.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         right.addWidget(self.bt, 1)
         mid.addLayout(right, 2)
-        v.addLayout(mid, 3)
+        v.addLayout(mid, 0)
+
+        self._gdb6_sample = None
+        self.gdb6 = None
+        if kind == "mn":
+            self.gdb6 = Gdb6Panel()
+            v.addWidget(self.gdb6, 0)
+
+        self._scroll = wrap_page_scroll(inner)
+        outer.addWidget(self._scroll, 1)
 
     def _on_scope(self):
         self._gdb_only = bool(self.scope.currentData())
@@ -243,11 +281,16 @@ class PredictPage(QWidget):
             self._fill_chart(self._display_bundle())
 
     def _on_selector(self):
+        if getattr(self, "_syncing_station", False):
+            return
+        if self.kind == "mn" and hasattr(self, "st_box"):
+            self._rebuild_station_box()
         if self._bundle:
             shown = self._display_bundle()
             self._fill_chart(shown)
             self._fill_picks(shown)
             self.model.set_bundle(shown, sort_key=self.model_box.currentData() or "bayes")
+        self._fill_gdb6()
 
     def ensure_computed(self):
         if self._bundle is None and (self._worker is None or not self._worker.isRunning()):
@@ -279,14 +322,7 @@ class PredictPage(QWidget):
             self.wd_box.setCurrentIndex(idx)
         self.wd_box.blockSignals(False)
         if self.kind == "mn":
-            self.st_box.blockSignals(True)
-            self.st_box.clear()
-            codes = sorted(bundle.station_models.keys(), key=lambda c: CODE_TO_NAME.get(c, c))
-            for c in codes:
-                self.st_box.addItem(CODE_TO_NAME.get(c, c), c)
-            if bundle.default_station in bundle.station_models:
-                self.st_box.setCurrentIndex(codes.index(bundle.default_station))
-            self.st_box.blockSignals(False)
+            self._rebuild_station_box(prefer=None, default_pool=True)
 
     def _display_bundle(self) -> PredictBundle:
         b = self._bundle
@@ -298,11 +334,23 @@ class PredictPage(QWidget):
             st = self.st_box.currentData()
             if st and st in b.station_models:
                 models["station"] = b.station_models[st]
+            elif st is None and wd is not None and wd in b.weekday_models:
+                wm = b.weekday_models[wd]
+                models["station"] = replace(
+                    wm,
+                    key="station",
+                    label=f"Theo đài (tất cả đài ngày {WEEKDAY_VI[wd]})",
+                )
         return replace(b, models=models)
 
-    def _on_ok(self, bundle: PredictBundle):
+    def _on_ok(self, result):
+        if isinstance(result, tuple):
+            bundle, gdb6 = result
+        else:
+            bundle, gdb6 = result, None
         self.btn_run.setEnabled(True)
         self._bundle = bundle
+        self._gdb6_sample = gdb6
         self._worker = None
         self.head.setText(bundle.title)
         self.sub.setText(
@@ -316,6 +364,52 @@ class PredictPage(QWidget):
         self._fill_picks(shown)
         self._fill_backtest(bundle)
         self.model.set_bundle(shown, sort_key=self.model_box.currentData() or "bayes")
+        self._fill_gdb6()
+
+
+    def _stations_for_weekday(self, wd: int | None) -> list[str]:
+        if self._gdb6_sample is not None and wd is not None:
+            codes = self._gdb6_sample.stations_on_weekday(wd)
+        elif self._bundle is not None:
+            codes = list(self._bundle.station_models.keys())
+        else:
+            codes = []
+        return sorted(codes, key=lambda c: CODE_TO_NAME.get(c, c))
+
+    def _rebuild_station_box(self, prefer=None, default_pool: bool = False):
+        if self.kind != "mn" or not hasattr(self, "st_box"):
+            return
+        wd = self.wd_box.currentData()
+        prev = self.st_box.currentData() if prefer is None else prefer
+        codes = self._stations_for_weekday(wd)
+        self._syncing_station = True
+        self.st_box.blockSignals(True)
+        self.st_box.clear()
+        if wd is not None:
+            pool_label = f"Tất cả đài ngày {WEEKDAY_VI[wd]}"
+        else:
+            pool_label = "Tất cả đài"
+        self.st_box.addItem(pool_label, None)
+        for c in codes:
+            self.st_box.addItem(CODE_TO_NAME.get(c, c), c)
+        if default_pool or prev not in codes:
+            self.st_box.setCurrentIndex(0)
+        else:
+            self.st_box.setCurrentIndex(1 + codes.index(prev))
+        self.st_box.blockSignals(False)
+        self._syncing_station = False
+
+    def _fill_gdb6(self):
+        if self.gdb6 is None:
+            return
+        sample = self._gdb6_sample
+        if sample is None or sample.n <= 0:
+            self.gdb6.set_empty("Chưa có giải Đặc biệt 6 chữ số trong dữ liệu.")
+            return
+        wd = self.wd_box.currentData()
+        st = self.st_box.currentData() if hasattr(self, "st_box") else None
+        name = CODE_TO_NAME.get(st, st) if st else None
+        self.gdb6.set_view(make_view(sample, weekday=wd, station=st, station_name=name))
 
     def _fill_chart(self, bundle: PredictBundle):
         key = self.model_box.currentData() or "bayes"
@@ -331,7 +425,7 @@ class PredictPage(QWidget):
             m = bundle.models[key]
             nums = " ".join(f"{n:02d}" for n in m.top)
             parts.append(f"<b>{m.label}:</b> {nums}")
-        self.picks.setText("Top picks — " + " &nbsp;·&nbsp; ".join(parts))
+        self.picks.setText("Top picks — " + " · ".join(parts))
 
     def _fill_backtest(self, bundle: PredictBundle):
         def grp(n: int) -> str:
