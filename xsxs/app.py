@@ -85,6 +85,37 @@ def main(argv: list[str] | None = None) -> int:
             pix.save(str(dest), "PNG")
             print(f"wrote {dest} {pix.width()}x{pix.height()}")
 
+        def sequence_mau():
+            """Ảnh mẫu giao diện v1.3 — 1366×768, không phát hành."""
+            win.resize(1366, 768)
+            win.game.setCurrentIndex(0)
+            win.tabs.setCurrentIndex(5)
+            app.processEvents()
+            page = win.oracle_page
+            page.anim_box.setChecked(False)
+            page.show_demo_iching()
+            app.processEvents()
+            grab("01-gieo-que-bien.png")
+            page.show_demo_iching_static()
+            app.processEvents()
+            grab("02-gieo-que-khong-hao-dong.png")
+            page.show_demo_tarot()
+            app.processEvents()
+            grab("03-rut-bai-nguoc.png")
+            page.set_mapping_expanded(False)
+            app.processEvents()
+            page.scroll_to_mapping(top_margin=150)
+            app.processEvents()
+            grab("04-doi-so-thu-gon.png")
+            page.set_mapping_expanded(True)
+            app.processEvents()
+            page.scroll_to_mapping(top_margin=8)
+            app.processEvents()
+            grab("05-doi-so-mo-rong.png")
+            if page._bt_worker is not None and page._bt_worker.isRunning():
+                page._bt_worker.wait(4000)
+            app.quit()
+
         def sequence():
             win.resize(1280, 900)
             win.game.setCurrentIndex(0)
@@ -268,7 +299,10 @@ def main(argv: list[str] | None = None) -> int:
 
             app.quit()
 
-        QTimer.singleShot(400, sequence)
+        if "v1.3-mau" in out.name or "v1.3-mau" in str(out):
+            QTimer.singleShot(400, sequence_mau)
+        else:
+            QTimer.singleShot(400, sequence)
         return app.exec()
 
     return app.exec()

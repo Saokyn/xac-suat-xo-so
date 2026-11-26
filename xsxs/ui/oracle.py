@@ -6,9 +6,10 @@ import random
 from datetime import date
 from importlib.resources import files
 
-from PySide6.QtCore import QDate, QPoint, QThread, Qt, Signal
-from PySide6.QtGui import QFont, QTextCursor
+from PySide6.QtCore import QDate, QPoint, QThread, Qt, Signal, QTimer
 from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDateEdit,
     QFrame,
@@ -16,8 +17,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QRadioButton,
-    QButtonGroup,
     QScrollArea,
+    QSizePolicy,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -26,7 +27,15 @@ from PySide6.QtWidgets import (
 from xsxs.db import connect
 from xsxs.oracle.backtest import backtest_deterministic_mega, backtest_deterministic_mn
 from xsxs.oracle.cast import perform_cast, perform_tarot, tarot_unique_picks, unique_picks
-from xsxs.oracle.trigrams import TRIGRAMS, tien_thien_map, hau_thien_map
+from xsxs.ui.oracle_widgets import (
+    CoinTossBar,
+    CollapsibleSection,
+    HexagramPairView,
+    NumberChipBar,
+    TarotSpreadView,
+    app_font,
+)
+from xsxs.ui.styles import ACCENT, MUTED, TEXT, WARN_BG, WARN_FG
 from xsxs.xsmn_stations import CODE_TO_NAME
 
 DISCLAIMER = (
@@ -70,53 +79,6 @@ def _load_nguon() -> str:
         return "(Không đọc được file nguồn xsxs/oracle/NGUON.txt.)"
 
 
-def _oracle_font() -> QFont:
-    f = QFont()
-    f.setFamilies(["Noto Sans", "Noto Serif CJK SC", "Noto Serif CJK TC", "DejaVu Sans"])
-    f.setPointSize(10)
-    return f
-
-
-def _line_art(value: int) -> str:
-    if value in (7, 9):
-        bar = "━━━━━━"
-        mark = " ○" if value == 9 else "  "
-        name = "lão dương (động)" if value == 9 else "thiếu dương"
-    else:
-        bar = "━━  ━━"
-        mark = " ×" if value == 6 else "  "
-        name = "lão âm (động)" if value == 6 else "thiếu âm"
-    return f"{bar}{mark}  {value}  {name}"
-
-
-def _fmt_hexagram(h: dict, values: list[int] | None, moving: list[int]) -> str:
-    up = TRIGRAMS[h["upper"]]
-    lo = TRIGRAMS[h["lower"]]
-    lines = []
-    lines.append(f"{h['number']:02d}  {h['hv']}  ({h['han']})")
-    lines.append(
-        f"Quẻ trên: {up['hv']} ({up['symbol']})  hành {up['element']}  "
-        f"Tiên Thiên {up['tien_thien']}, Hậu Thiên {up['hau_thien']}"
-    )
-    lines.append(
-        f"Quẻ dưới: {lo['hv']} ({lo['symbol']})  hành {lo['element']}  "
-        f"Tiên Thiên {lo['tien_thien']}, Hậu Thiên {lo['hau_thien']}"
-    )
-    lines.append(f"Vạch (dưới → trên): {h['line_str']}")
-    if values:
-        lines.append("Hào (dưới → trên, hào 1 ở dưới):")
-        for i in range(5, -1, -1):
-            flag = "  ← động" if (i + 1) in moving else ""
-            lines.append(f"  hào {i + 1}  {_line_art(values[i])}{flag}")
-    if h.get("judgment_zh"):
-        lines.append("Quái từ (Hán): " + h["judgment_zh"])
-    if h.get("judgment_vi"):
-        lines.append("Diễn ý ngắn: " + h["judgment_vi"])
-    if h.get("note"):
-        lines.append("Ghi chú: " + h["note"])
-    return "\n".join(lines)
-
-
 def _pct(p: float, digits: int = 2) -> str:
     return f"{p * 100:.{digits}f}%".replace(".", ",")
 
@@ -149,24 +111,115 @@ class OraclePage(QWidget):
         self.kind = kind
         self._bt_worker = None
         self._bt_done = False
+        self._pending = None  # ('cast', obj) | ('tarot', obj) while animating
+        self._scroll = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        inner = QWidget()
-        v = QVBoxLayout(inner)
-        v.setContentsMargins(0, 8, 8, 8)
-        v.setSpacing(8)
+        root.setContentsMargins(0, 6, 0, 0)
+        root.setSpacing(8)
 
         disc = QLabel(DISCLAIMER)
         disc.setWordWrap(True)
         disc.setStyleSheet(
-            "background:#F8F1E3; color:#5C4A1F; padding:8px 10px; border-radius:6px;"
+            f"background:{WARN_BG}; color:{WARN_FG}; padding:7px 10px; border-radius:6px;"
         )
-        v.addWidget(disc)
+        root.addWidget(disc)
 
+        root.addLayout(self._build_controls())
+
+        self.coins = CoinTossBar()
+        self.coins.finished.connect(self._on_anim_done)
+        self.coins.hide()
+        root.addWidget(self.coins)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._scroll = scroll
+        inner = QWidget()
+        v = QVBoxLayout(inner)
+        v.setContentsMargins(0, 0, 8, 8)
+        v.setSpacing(10)
+
+        self.placeholder = QLabel("Chưa gieo. Chọn Kinh Dịch hoặc Tarot rồi bấm nút.")
+        self.placeholder.setStyleSheet(f"color:{MUTED}; padding:28px 8px;")
+        self.placeholder.setAlignment(Qt.AlignCenter)
+        v.addWidget(self.placeholder)
+
+        self.hex_view = HexagramPairView()
+        self.hex_view.hide()
+        v.addWidget(self.hex_view)
+
+        self.tarot_view = TarotSpreadView()
+        self.tarot_view.hide()
+        v.addWidget(self.tarot_view)
+
+        self.picks_head = QLabel("Số đổi ra (quy tắc của app — rê chuột hoặc bấm để xem công thức)")
+        self.picks_head.setStyleSheet(f"color:{TEXT}; font-weight:600; font-size:13px;")
+        self.picks_head.hide()
+        v.addWidget(self.picks_head)
+        self.chips = NumberChipBar()
+        self.chips.hide()
+        self.chips.picked.connect(self._on_chip)
+        v.addWidget(self.chips)
+        self.formula = QLabel("")
+        self.formula.setWordWrap(True)
+        self.formula.setStyleSheet(
+            f"color:{MUTED}; font-size:12px; padding:4px 2px 2px 2px;"
+        )
+        self.formula.hide()
+        v.addWidget(self.formula)
+        self.picks_line = QLabel("")
+        self.picks_line.setWordWrap(True)
+        self.picks_line.setStyleSheet(f"color:{TEXT}; font-size:12px;")
+        self.picks_line.hide()
+        v.addWidget(self.picks_line)
+
+        self.map_section = CollapsibleSection(
+            "Cách đổi ra số (quy tắc của app, không thuộc Kinh Dịch/Tarot gốc)",
+            expanded=False,
+        )
+        self.map_section.setObjectName("oracle-mapping")
+        self.mapping = QTextEdit()
+        self.mapping.setReadOnly(True)
+        self.mapping.setPlainText(MAPPING_TEXT)
+        self.mapping.setMinimumHeight(160)
+        self.mapping.setMaximumHeight(260)
+        self.map_section.body_layout.addWidget(self.mapping)
+        v.addWidget(self.map_section)
+
+        self.src_section = CollapsibleSection("Nguồn và ghi chú", expanded=False)
+        self.sources = QTextEdit()
+        self.sources.setReadOnly(True)
+        self.sources.setPlainText(_load_nguon())
+        self.sources.setMinimumHeight(140)
+        self.sources.setMaximumHeight(240)
+        self.src_section.body_layout.addWidget(self.sources)
+        v.addWidget(self.src_section)
+
+        self.bt_section = CollapsibleSection(
+            "Backtest chế độ «theo ngày và đài» so với chọn ngẫu nhiên",
+            expanded=False,
+        )
+        self.bt = QTextEdit()
+        self.bt.setReadOnly(True)
+        self.bt.setPlainText("Mở tab này để chạy backtest trên dữ liệu lịch sử (chế độ xác định).")
+        self.bt.setMinimumHeight(120)
+        self.bt.setMaximumHeight(200)
+        self.bt_section.body_layout.addWidget(self.bt)
+        v.addWidget(self.bt_section)
+
+        v.addStretch(1)
+        scroll.setWidget(inner)
+        root.addWidget(scroll, 1)
+
+        self.rb_iching.toggled.connect(self._sync_btn)
+        self._sync_btn()
+
+    def _build_controls(self) -> QVBoxLayout:
+        box = QVBoxLayout()
+        box.setSpacing(6)
         kind_row = QHBoxLayout()
         self.grp_kind = QButtonGroup(self)
         self.rb_iching = QRadioButton("Kinh Dịch (ba đồng xu)")
@@ -176,13 +229,15 @@ class OraclePage(QWidget):
         self.grp_kind.addButton(self.rb_tarot)
         kind_row.addWidget(self.rb_iching)
         kind_row.addWidget(self.rb_tarot)
-        kind_row.addStretch()
-        v.addLayout(kind_row)
+        kind_row.addStretch(1)
+        box.addLayout(kind_row)
 
         opts = QHBoxLayout()
+        opts.setSpacing(8)
         self.mode_box = QComboBox()
         self.mode_box.addItem("Ngẫu nhiên (mặc định)", "random")
         self.mode_box.addItem("Theo ngày và đài (cùng ngày+đài → cùng kết quả)", "daily")
+        self.mode_box.setMinimumWidth(200)
         opts.addWidget(QLabel("Nguồn:"))
         opts.addWidget(self.mode_box, 2)
         opts.addWidget(QLabel("Ngày:"))
@@ -191,69 +246,35 @@ class OraclePage(QWidget):
         self.date_edit.setDisplayFormat("yyyy-MM-dd")
         self.date_edit.setDate(QDate.currentDate())
         opts.addWidget(self.date_edit)
-        opts.addWidget(QLabel("Đài (hạt giống / miền Nam):"))
+        opts.addWidget(QLabel("Đài:"))
         self.st_box = QComboBox()
         self.st_box.addItem("— không chọn đài", "")
         for code, name in sorted(CODE_TO_NAME.items(), key=lambda kv: kv[1]):
             self.st_box.addItem(f"{name} ({code})", code)
-        opts.addWidget(self.st_box)
-        v.addLayout(opts)
+        self.st_box.setMinimumWidth(140)
+        opts.addWidget(self.st_box, 1)
+        box.addLayout(opts)
 
         game_row = QHBoxLayout()
+        game_row.setSpacing(8)
         game_row.addWidget(QLabel("Đổi ra số cho:"))
         self.game_box = QComboBox()
         self.game_box.addItem("Mega 6/45 (01–45)", "mega")
         self.game_box.addItem("Lô miền Nam (00–99)", "mn")
-        self.game_box.setCurrentIndex(0 if kind == "mega" else 1)
+        self.game_box.setCurrentIndex(0 if self.kind == "mega" else 1)
         game_row.addWidget(self.game_box)
+        self.anim_box = QCheckBox("Hiệu ứng gieo (ngắn)")
+        self.anim_box.setChecked(True)
+        self.anim_box.setToolTip("Ba đồng xu lật khoảng nửa giây, rồi hiện quẻ. Bỏ chọn để hiện kết quả ngay.")
+        game_row.addWidget(self.anim_box)
         self.btn = QPushButton("Gieo quẻ")
+        self.btn.setObjectName("update")
+        self.btn.setFixedHeight(32)
         self.btn.clicked.connect(self._run)
         game_row.addWidget(self.btn)
-        game_row.addStretch()
-        v.addLayout(game_row)
-        self.rb_iching.toggled.connect(self._sync_btn)
-        self._sync_btn()
-
-        self.result = QTextEdit()
-        self.result.setReadOnly(True)
-        self.result.setMinimumHeight(400)
-        self.result.setFont(_oracle_font())
-        self.result.setPlainText("Chưa gieo. Chọn Kinh Dịch hoặc Tarot rồi bấm nút.")
-        v.addWidget(self.result, 1)
-
-        self.map_title = QLabel("Cách đổi ra số (quy tắc của app, không thuộc Kinh Dịch/Tarot gốc)")
-        self.map_title.setStyleSheet("font-weight: 600; font-size: 14px;")
-        self.map_title.setObjectName("oracle-mapping-title")
-        v.addWidget(self.map_title)
-        self.mapping = QTextEdit()
-        self.mapping.setReadOnly(True)
-        self.mapping.setPlainText(MAPPING_TEXT)
-        self.mapping.setMinimumHeight(280)
-        self.mapping.setFont(_oracle_font())
-        v.addWidget(self.mapping)
-
-        src_l = QLabel("Nguồn và ghi chú")
-        src_l.setStyleSheet("font-weight: 600; font-size: 14px;")
-        v.addWidget(src_l)
-        self.sources = QTextEdit()
-        self.sources.setReadOnly(True)
-        self.sources.setPlainText(_load_nguon())
-        self.sources.setMinimumHeight(180)
-        self.sources.setFont(_oracle_font())
-        v.addWidget(self.sources)
-
-        bt_l = QLabel("Backtest chế độ «theo ngày và đài» so với chọn ngẫu nhiên")
-        bt_l.setStyleSheet("font-weight: 600; font-size: 14px;")
-        v.addWidget(bt_l)
-        self.bt = QTextEdit()
-        self.bt.setReadOnly(True)
-        self.bt.setPlainText("Mở tab này để chạy backtest trên dữ liệu lịch sử (chế độ xác định).")
-        self.bt.setMinimumHeight(140)
-        v.addWidget(self.bt)
-
-        v.addStretch(0)
-        scroll.setWidget(inner)
-        root.addWidget(scroll)
+        game_row.addStretch(1)
+        box.addLayout(game_row)
+        return box
 
     def _sync_btn(self):
         self.btn.setText("Gieo quẻ" if self.rb_iching.isChecked() else "Rút 3 lá")
@@ -266,140 +287,149 @@ class OraclePage(QWidget):
         station = self.st_box.currentData() or ""
         return mode, game, iso, station
 
-    def _run(self):
-        mode, game, iso, station = self._params()
-        if self.rb_iching.isChecked():
-            cast = perform_cast(mode, game, iso, station)
-            self._show_cast(cast)
-        else:
-            draw = perform_tarot(mode, game, iso, station, n_cards=3)
-            self._show_tarot(draw)
-
     def _k(self, game: str) -> int:
         return 6 if game == "mega" else 10
 
+    def _run(self):
+        mode, game, iso, station = self._params()
+        animate = bool(self.anim_box.isChecked()) and mode == "random"
+        if self.rb_iching.isChecked():
+            cast = perform_cast(mode, game, iso, station)
+            self._deliver("cast", cast, animate=animate)
+        else:
+            draw = perform_tarot(mode, game, iso, station, n_cards=3)
+            self._deliver("tarot", draw, animate=animate)
+
+    def _deliver(self, kind: str, payload, animate: bool):
+        self.coins.stop()
+        if animate:
+            self._pending = (kind, payload)
+            self.coins.start()
+        else:
+            self._pending = None
+            if kind == "cast":
+                self._show_cast(payload)
+            else:
+                self._show_tarot(payload)
+
+    def _on_anim_done(self):
+        pending = self._pending
+        self._pending = None
+        if not pending:
+            return
+        kind, payload = pending
+        if kind == "cast":
+            self._show_cast(payload)
+        else:
+            self._show_tarot(payload)
+
+    def _reset_result(self):
+        self.placeholder.hide()
+        self.hex_view.hide()
+        self.tarot_view.hide()
+        self.picks_head.hide()
+        self.chips.hide()
+        self.formula.hide()
+        self.formula.clear()
+        self.picks_line.hide()
+
     def _show_cast(self, cast):
+        self._reset_result()
+        self.hex_view.show_cast(cast)
         k = self._k(cast.game)
-        parts = []
-        if cast.mode == "daily":
-            parts.append(
-                f"Chế độ xác định: ngày {cast.date_iso or '—'}, đài «{cast.station or 'không chọn'}». "
-                "Cùng ngày + đài sẽ ra cùng quẻ."
-            )
-        else:
-            parts.append("Chế độ ngẫu nhiên (nguồn hệ thống). Mỗi lần gieo khác nhau.")
-        parts.append("Phương pháp: ba đồng xu truyền thống (ngửa = 3, sấp = 2; tổng 6/7/8/9).")
-        p, ch = cast.primary, cast.changed
-        if ch and cast.moving:
-            parts.append(
-                f"Tóm tắt: {p['number']:02d} {p['hv']}  →  quẻ biến {ch['number']:02d} {ch['hv']} "
-                f"(hào động {', '.join(str(x) for x in cast.moving)})."
-            )
-        else:
-            parts.append(f"Tóm tắt: {p['number']:02d} {p['hv']} — không có hào động, không có quẻ biến.")
-        parts.append("")
-        parts.append("Quẻ chính")
-        parts.append(_fmt_hexagram(cast.primary, cast.values, cast.moving))
-        if cast.changed and cast.moving:
-            parts.append("")
-            parts.append(
-                f"Quẻ biến (lật hào động {', '.join(str(x) for x in cast.moving)}):"
-            )
-            parts.append(_fmt_hexagram(cast.changed, None, []))
-        elif not cast.moving:
-            parts.append("")
-            parts.append("Không có hào động — không có quẻ biến lần này.")
-        parts.append("")
-        parts.append("Số đổi ra (mỗi dòng một công thức của app):")
-        seen = []
-        for d in cast.derived:
-            parts.append(f"  • {d.value:02d}  —  {d.formula}")
-        picks = unique_picks(cast.derived, k)
-        label = "Mega 01–45" if cast.game == "mega" else "lô 00–99"
-        parts.append("")
-        parts.append(
-            f"Các số dùng ({k} số khác nhau, {label}): "
-            + " ".join(f"{n:02d}" for n in picks)
-        )
-        self.result.setPlainText("\n".join(parts))
-        # kéo lên đầu kết quả
-        self.result.moveCursor(QTextCursor.Start)
+        items = [(d.value, d.formula) for d in cast.derived]
+        self._fill_numbers(items, unique_picks(cast.derived, k), cast.game, k)
+        if items:
+            self.chips._sel = 0
+            self.chips.update()
+            self._on_chip(items[0][0], items[0][1])
+        self._scroll_to_top()
 
     def _show_tarot(self, draw):
+        self._reset_result()
+        self.tarot_view.set_draw(draw)
+        self.tarot_view.show()
         k = self._k(draw.game)
-        parts = []
-        if draw.mode == "daily":
-            parts.append(
-                f"Chế độ xác định: ngày {draw.date_iso or '—'}, đài «{draw.station or 'không chọn'}». "
-                "Cùng ngày + đài sẽ ra cùng bộ bài."
-            )
-        else:
-            parts.append("Chế độ ngẫu nhiên (nguồn hệ thống). Mỗi lần rút khác nhau.")
-        parts.append(
-            "Bộ Rider–Waite–Smith, 78 lá; đánh số Ẩn chính: Sức mạnh = 8, Công lý = 11 (RWS)."
-        )
-        parts.append("Từ khóa tiếng Việt diễn ý ngắn theo Pictorial Key to the Tarot (Waite, 1910, tài sản công).")
-        parts.append("")
-        for i, dc in enumerate(draw.cards, 1):
-            c = dc.card
-            orient = "ngược" if dc.reversed else "xuôi"
-            if c["arcana"] == "major":
-                title = f"{c['number']:02d}  {c['vi']}  ({c['en']})"
-            else:
-                title = f"{c['vi']}  ({c['en']})"
-            parts.append(f"Lá {i} — {title} — {orient}")
-            kw = c["reversed"] if dc.reversed else c["upright"]
-            parts.append("  Từ khóa: " + kw)
+        items = []
+        for dc in draw.cards:
             for d in dc.derived:
-                parts.append(f"  Số: {d.value:02d}  —  {d.formula}")
-            parts.append("")
-        picks = tarot_unique_picks(draw, k)
-        label = "Mega 01–45" if draw.game == "mega" else "lô 00–99"
-        parts.append(
-            f"Các số dùng ({k} số khác nhau, {label}; đệm SHA-256 nếu chưa đủ): "
+                items.append((d.value, d.formula))
+        # padding numbers appear only in the unique pick list; formulas for pads
+        # are already documented in the mapping section (SHA-256).
+        self._fill_numbers(items, tarot_unique_picks(draw, k), draw.game, k, padded=True)
+        if items:
+            self.chips._sel = 0
+            self.chips.update()
+            self._on_chip(items[0][0], items[0][1])
+        self._scroll_to_top()
+
+    def _fill_numbers(self, items, picks, game, k, padded=False):
+        self.picks_head.show()
+        self.chips.set_items(items)
+        self.chips.show()
+        label = "Mega 01–45" if game == "mega" else "lô 00–99"
+        extra = "; đã đệm SHA-256 nếu chưa đủ số khác nhau" if padded or len({v for v, _ in items}) < k else ""
+        self.picks_line.setText(
+            f"Các số dùng ({k} số khác nhau, {label}{extra}): "
             + " ".join(f"{n:02d}" for n in picks)
         )
-        self.result.setPlainText("\n".join(parts))
-        self.result.moveCursor(QTextCursor.Start)
+        self.picks_line.show()
+        self.formula.setText("Rê chuột lên một số, hoặc bấm, để xem đúng công thức đã dùng.")
+        self.formula.show()
 
+    def _on_chip(self, value: int, formula: str):
+        self.formula.setText(f"{value:02d}  —  {formula}")
+        self.formula.show()
+
+    def _scroll_to_top(self):
+        if self._scroll:
+            self._scroll.verticalScrollBar().setValue(0)
+
+    # ----- demo hooks (screenshot / offscreen) -----
     def show_demo_iching(self):
         """Hạt giống cố định có hào động — chỉ dùng khi chụp màn hình."""
         self.rb_iching.setChecked(True)
         self.mode_box.setCurrentIndex(0)
         self.game_box.setCurrentIndex(0)
+        self.anim_box.setChecked(False)
+        self.set_mapping_expanded(False)
         cast = perform_cast("random", "mega", "", "", rng=random.Random(2))
         self._show_cast(cast)
-        # chú thích minh họa
-        t = self.result.toPlainText()
-        self.result.setPlainText(
-            "Minh họa (hạt giống cố định để chụp màn hình, có hào động và quẻ biến).\n" + t
-        )
+
+    def show_demo_iching_static(self):
+        """Hạt giống cố định không có hào động — chỉ dùng khi chụp màn hình."""
+        self.rb_iching.setChecked(True)
+        self.mode_box.setCurrentIndex(0)
+        self.game_box.setCurrentIndex(0)
+        self.anim_box.setChecked(False)
+        self.set_mapping_expanded(False)
+        cast = perform_cast("random", "mega", "", "", rng=random.Random(1))
+        self._show_cast(cast)
 
     def show_demo_tarot(self):
         self.rb_tarot.setChecked(True)
         self._sync_btn()
         self.mode_box.setCurrentIndex(0)
         self.game_box.setCurrentIndex(0)
-        draw = perform_tarot("random", "mega", "", "", n_cards=3, rng=random.Random(7))
+        self.anim_box.setChecked(False)
+        self.set_mapping_expanded(False)
+        draw = perform_tarot("random", "mega", "", "", n_cards=3, rng=random.Random(4))
         self._show_tarot(draw)
-        t = self.result.toPlainText()
-        self.result.setPlainText(
-            "Minh họa (hạt giống cố định để chụp màn hình).\n" + t
-        )
 
-    def scroll_to_mapping(self):
-        w = self.map_title
-        area = None
-        cur = w
-        while cur is not None:
-            if isinstance(cur, QScrollArea):
-                area = cur
-                break
-            cur = cur.parentWidget()
-        if area is None:
+    def set_mapping_expanded(self, on: bool):
+        self.map_section.set_expanded(on)
+
+    def scroll_to_mapping(self, top_margin: int = 8):
+        if not self._scroll:
             return
-        pos = self.map_title.mapTo(area.widget(), QPoint(0, 0))
-        area.verticalScrollBar().setValue(max(0, pos.y() - 6))
+        area = self._scroll
+        inner = area.widget()
+        if inner is None:
+            return
+        inner.adjustSize()
+        area.ensureWidgetVisible(self.map_section, 0, top_margin)
+        pos = self.map_section.mapTo(inner, QPoint(0, 0))
+        area.verticalScrollBar().setValue(max(0, pos.y() - top_margin))
 
     def ensure_backtest(self):
         if self._bt_done or (self._bt_worker and self._bt_worker.isRunning()):
