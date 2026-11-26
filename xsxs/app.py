@@ -86,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {dest} {pix.width()}x{pix.height()}")
 
         def sequence():
+            win.resize(1280, 900)
             win.game.setCurrentIndex(0)
             win.tabs.setCurrentIndex(1)
             app.processEvents()
@@ -206,6 +207,65 @@ def main(argv: list[str] | None = None) -> int:
             grab("14-cap-nhat-nho.png", dlg2)
             dlg2.close()
             app.processEvents()
+
+            # --- ảnh v1.2: ba mô hình mới, gieo quẻ, tarot, quy tắc đổi số ---
+            win.resize(1280, 900)
+            win.game.setCurrentIndex(0)
+            win.tabs.setCurrentIndex(2)
+            app.processEvents()
+            win.predict_page.ensure_computed()
+            t0 = _time.time()
+            while win.predict_page._bundle is None and (_time.time() - t0) < 90:
+                app.processEvents()
+                _time.sleep(0.05)
+            # chọn biểu đồ chu kỳ để thấy mô hình mới
+            box = win.predict_page.model_box
+            for i in range(box.count()):
+                if box.itemData(i) == "gap":
+                    box.setCurrentIndex(i)
+                    break
+            app.processEvents()
+            grab("15-mo-hinh-moi-mega.png")
+
+            win.game.setCurrentIndex(1)
+            win.mn_page.setCurrentIndex(2)
+            app.processEvents()
+            win.mn_page.predict_page.ensure_computed()
+            t0 = _time.time()
+            while win.mn_page.predict_page._bundle is None and (_time.time() - t0) < 90:
+                app.processEvents()
+                _time.sleep(0.05)
+            box = win.mn_page.predict_page.model_box
+            for i in range(box.count()):
+                if box.itemData(i) == "station":
+                    box.setCurrentIndex(i)
+                    break
+            app.processEvents()
+            grab("16-mo-hinh-moi-mn.png")
+
+            win.game.setCurrentIndex(0)
+            win.tabs.setCurrentIndex(5)
+            app.processEvents()
+            win.oracle_page.ensure_backtest()
+            win.oracle_page.show_demo_iching()
+            app.processEvents()
+            grab("17-gieo-que-bien.png")
+
+            win.oracle_page.show_demo_tarot()
+            app.processEvents()
+            grab("18-rut-bai-tarot.png")
+
+            win.oracle_page.scroll_to_mapping()
+            app.processEvents()
+            # đợi backtest hiện số, nhưng không quá lâu
+            t0 = _time.time()
+            while (not win.oracle_page._bt_done) and (_time.time() - t0) < 30:
+                app.processEvents()
+                _time.sleep(0.05)
+            win.oracle_page.scroll_to_mapping()
+            app.processEvents()
+            grab("19-cach-doi-ra-so.png")
+
             app.quit()
 
         QTimer.singleShot(400, sequence)

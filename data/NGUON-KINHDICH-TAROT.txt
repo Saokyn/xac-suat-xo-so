@@ -1,0 +1,89 @@
+Nguồn và ghi chú — Kinh Dịch & Tarot trong Xác Suất Xổ Số (v1.2)
+================================================================
+Phần này là giải trí. Không phải thống kê xổ số, không thuộc truyền thống
+đổi quẻ/bài thành số đề. Mọi số xổ số hiện trên tab «Gieo quẻ / Rút bài»
+đều đi kèm công thức của app (xem mục «Cách đổi ra số»).
+
+1. Kinh Dịch — 8 quẻ đơn và 64 quẻ kép
+---------------------------------------
+Đối chiếu ít nhất hai nguồn, khớp nhau về số Văn Vương, quẻ trên/dưới và
+hình 6 vạch (dưới → trên):
+
+  A. Bảng 64 hexagrams, King Wen order, upper/lower trigrams và chuỗi vạch
+     bottom→top: mục «List of hexagrams of the I Ching» trên Wikipedia
+     (en.wikipedia.org/wiki/List_of_hexagrams_of_the_I_Ching) và bảng
+     cùng cấu trúc tại toea.com/i-ching-hexagrams (chuỗi 6-bit dưới→trên).
+  B. Tên Hán Việt đầy đủ (Thuần Càn, Thủy Lôi Truân, …) đối chiếu:
+     - Cách đọc truyền thống: tượng ngoại quái + tượng nội quái + tên quẻ;
+       tám quẻ chồng chính nó gọi là «Thuần».
+     - Bảng tiếng Việt cùng thứ tự Văn Vương, ví dụ mục «Sáu mươi tư quẻ
+       Kinh Dịch» (aihuyenhoc.com/64-que-kinh-dich) và các bảng Chu Dịch
+       phổ biến (HOROS / sách giảng nghĩa 64 quẻ). Hai nguồn này khớp tên
+       đầy đủ với bảng trong app; chỗ khác cách gọi được ghi chú (quẻ 29:
+       sách cũ đôi khi viết «Tập Khảm» theo ba chữ đầu lời quái 習坎).
+
+Lời quái (卦辭) lấy từ Kinh văn Chu Dịch (văn Hán cổ, cùng một bản với
+các ấn bản thông dụng). Bản tiếng Việt trong app là diễn ý ngắn của đúng
+lời quái đó, không thêm hào từ, không thêm lời đoán hiện đại. Có thể đối
+chiếu bản dịch Anh trong James Legge, The Yi King (Sacred Books of the
+East, 1882) — tài sản công.
+
+Số Tiên Thiên: Càn 1, Đoài 2, Ly 3, Chấn 4, Tốn 5, Khảm 6, Cấn 7, Khôn 8
+(thứ tự Phục Hy / nhị phân quen dùng).
+Số Hậu Thiên / Lạc Thư: Khảm 1, Khôn 2, Chấn 3, Tốn 4, (Trung 5), Càn 6,
+Đoài 7, Cấn 8, Ly 9. Số 5 là trung cung, không gắn với một quẻ đơn.
+
+Gieo quẻ: phương pháp ba đồng xu truyền thống (mỗi đồng ngửa = 3, sấp = 2;
+tổng 6/7/8/9; 6 và 9 là hào động; quẻ biến lật các hào động). Xác suất
+lý thuyết: 6 và 9 mỗi loại 1/8, 7 và 8 mỗi loại 3/8.
+
+Mai Hoa Dịch Số theo năm/tháng/ngày/giờ âm lịch: KHÔNG triển khai trong
+bản này. Lịch âm Việt Nam và lịch âm Trung Quốc có năm lệch nhau; app
+không tự ý dùng một bộ đổi lịch chưa được kiểm đủ trên dải ngày của dữ
+liệu. Sẽ chỉ thêm khi có bộ đổi lịch đã đối chiếu với nhiều mốc đã biết.
+
+2. Tarot — 78 lá Rider–Waite–Smith
+----------------------------------
+Hệ RWS (Pamela Colman Smith vẽ, xuất bản 1909; sách giải A. E. Waite,
+The Pictorial Key to the Tarot, 1910 — cả hai thuộc public domain tại Mỹ).
+
+  A. Thứ tự và số Ẩn chính: 0 The Fool … 21 The World; Strength = 8,
+     Justice = 11 (đúng Waite, khác hệ Marseille).
+  B. 56 Ẩn phụ: Wands, Cups, Swords, Pentacles; Ace–10 + Page, Knight,
+     Queen, King. App dịch ngắn: Gậy, Cốc, Kiếm, Tiền; Át–Mười, Đồng tử,
+     Kỵ sĩ, Hoàng hậu, Hoàng đế.
+  C. Từ khóa xuôi/ngược: diễn ý ngắn từ mục «Divinatory Meanings» trong
+     Pictorial Key (1910). Không dùng ảnh bài (dù bản vẽ 1909 đã hết hạn
+     quyền tại Mỹ) để giữ ứng dụng nhẹ.
+
+3. «Cách đổi ra số» — quy tắc của app, không thuộc Kinh Dịch/Tarot gốc
+---------------------------------------------------------------------
+Không có phép truyền thống đổi quẻ hay bài thành số Mega / lô miền Nam.
+App chỉ áp dụng các phép số học đã viết rõ trên giao diện, mỗi số đều có
+công thức. Tóm tắt:
+
+  Kinh Dịch → Mega 1–45: ((số Văn Vương − 1) mod 45) + 1; số Tiên Thiên
+  và Hậu Thiên của hai quẻ đơn; vị trí hào động 1–6; cùng quy tắc với
+  số Văn Vương của quẻ biến. Nếu chưa đủ 6 số khác nhau, đệm bằng byte
+  SHA-256 của chuỗi vạch (công thức hiện trên UI).
+  Kinh Dịch → lô 00–99: giữ số Văn Vương 01–64, số quẻ đơn, hào động;
+  đệm tương tự bằng mod 100.
+  Tarot → Mega/lô: Ẩn chính lấy số RWS 0–21 (Kẻ Khờ 0 → 22 trước khi
+  đưa vào 1–45, vì Mega không có số 0). Ẩn phụ: hạng 1–14 cộng offset
+  chất (Gậy 0, Cốc 14, Kiếm 28, Tiền 42) thành 1–56, rồi mod 45 / mod 100.
+  Lá ngược không đổi số, chỉ đổi từ khóa — điều này cũng được ghi trên UI.
+
+4. Nguồn ngẫu nhiên
+-------------------
+Mặc định: nguồn ngẫu nhiên hệ thống (secrets).
+Tùy chọn «theo ngày và đài»: seed = SHA-256("xsxs-oracle-v1|<ngày-ISO>|<mã đài>"),
+cùng một ngày và đài luôn ra cùng một kết quả. Đây là quy ước của app để
+có thể kiểm walk-forward trên dữ liệu lịch sử, không phải phép gieo truyền thống.
+
+5. Kiểm tra tự động
+-------------------
+Chạy: python -m xsxs.oracle.verify
+và bộ unittest tests/test_oracle.py
+Yêu cầu: 64 quẻ, 8 quẻ đơn, 78 lá; tên và số không trùng; mọi chuỗi 6 vạch
+khớp nội + ngoại quái; RWS Strength=8, Justice=11; mẫu King Wen 1,2,3,11,63,64
+khớp bảng đã đối chiếu.

@@ -31,6 +31,7 @@ from xsxs.ui.chart import FrequencyChart
 from xsxs.ui.mien_nam import MienNamPage
 from xsxs.ui.software_update import SoftwareUpdateController
 from xsxs.ui.styles import STYLE
+from xsxs.ui.oracle import OraclePage
 from xsxs.ui.predict import PredictPage
 from xsxs.updater import update_all, update_to_today
 from xsxs.validate import ValidationError, date_iso_to_vn, parse_manual_lines
@@ -141,7 +142,7 @@ class MainWindow(QMainWindow):
     def __init__(self, db_path=None):
         super().__init__()
         self.setWindowTitle(f"{APPNAME}  ·  phiên bản {VERSION}")
-        self.resize(1180, 760)
+        self.resize(1280, 900)
         self.setStyleSheet(STYLE)
         self.sw_upd = SoftwareUpdateController(self)
         self._build_menu()
@@ -174,6 +175,8 @@ class MainWindow(QMainWindow):
             "Sẽ có ở bước sau.",
         ), "Backtest")
         self.tabs.addTab(self._tab_data(), "Dữ liệu")
+        self.oracle_page = OraclePage(self.db_path, kind="mega", parent=self)
+        self.tabs.addTab(self.oracle_page, "Gieo quẻ / Rút bài")
         self.tabs.setCurrentIndex(1)
         self.tabs.currentChanged.connect(self._on_mega_tab)
 
@@ -481,6 +484,8 @@ class MainWindow(QMainWindow):
     def _on_mega_tab(self, idx: int):
         if idx == 2 and hasattr(self, "predict_page"):
             self.predict_page.ensure_computed()
+        if idx == 5 and hasattr(self, "oracle_page"):
+            self.oracle_page.ensure_backtest()
 
     def start_update_today(self):
         if self._worker and self._worker.isRunning():

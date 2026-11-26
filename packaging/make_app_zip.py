@@ -19,6 +19,7 @@ SKIP_DIR_NAMES = {
     "screenshots-buoc1",
     "screenshots-capnhat",
     "screenshots-v1.1",
+    "screenshots-v1.2",
     "research",
     "mockups",
     ".pytest_cache",
@@ -49,8 +50,8 @@ def collect_xsxs_files(root: Path) -> list[Path]:
             continue
         if should_skip(p, root):
             continue
-        if p.suffix != ".py":
-            # chỉ mã nguồn app
+        if p.suffix not in (".py", ".txt"):
+            # mã nguồn app + ghi chú nguồn (oracle/NGUON.txt)
             continue
         files.append(p)
     return sorted(files)

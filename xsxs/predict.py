@@ -19,13 +19,22 @@ HONEST_NOTE = (
     "từ các kỳ đã quay, không phải bảo đảm kết quả kỳ tới."
 )
 
-MODEL_KEYS = ("uniform", "bayes", "recency", "markov")
+MODEL_KEYS = ("uniform", "bayes", "recency", "markov", "gap", "weekday", "station")
+MODEL_KEYS_MEGA = ("uniform", "bayes", "recency", "markov", "gap", "weekday")
 MODEL_LABELS = {
     "uniform": "Đều (cơ sở)",
     "bayes": "Tần suất (Bayes)",
     "recency": "Gần đây (mũ)",
     "markov": "Markov (từ kỳ trước)",
+    "gap": "Chu kỳ / khoảng nghỉ",
+    "weekday": "Theo thứ",
+    "station": "Theo đài",
 }
+
+# Làm mượt Bayes cho mẫu nhỏ (chu kỳ, theo thứ, theo đài): số quan sát giả.
+GAP_PRIOR = 8.0
+SHRINK_ALPHA = 24.0
+WEEKDAY_VI = ("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
 
 # Prior Dirichlet (Laplace) và nửa đời recency (số kỳ).
 DIRICHLET_ALPHA = 1.0
@@ -177,6 +186,12 @@ class PredictBundle:
     n_history: int
     last_label: str
     note: str = HONEST_NOTE
+    weekday_models: dict = field(default_factory=dict)
+    station_models: dict = field(default_factory=dict)
+    default_weekday: int | None = None
+    default_station: str | None = None
+    model_notes: str = ""
+    keys: tuple = MODEL_KEYS
 
 
 def _pick_top_symbols(probs: np.ndarray, k: int, offset: int) -> tuple[list[int], list[float]]:
@@ -184,22 +199,144 @@ def _pick_top_symbols(probs: np.ndarray, k: int, offset: int) -> tuple[list[int]
     return [i + offset for i in idx], [float(probs[i]) for i in idx]
 
 
-def _models_for_events(events: list[list[int]], n_symbols: int, offset: int, k: int) -> dict[str, ModelResult]:
+
+def shrink_to_global(counts: np.ndarray, p_global: np.ndarray, alpha: float = SHRINK_ALPHA) -> np.ndarray:
+    """Dirichlet/Bayes: (c + α·p_global) / (Σc + α). Mẫu nhỏ bị kéo về phân bố chung."""
+    counts = np.asarray(counts, dtype=np.float64)
+    p_global = np.asarray(p_global, dtype=np.float64)
+    s = counts.sum()
+    if s <= 0:
+        return p_global.copy()
+    return (counts + alpha * p_global) / (s + alpha)
+
+
+def gap_probs_from_state(open_gap, gap_sum, gap_n, mu0: float, prior: float = GAP_PRIOR) -> np.ndarray:
+    """Điểm «đến hạn»: (khoảng nghỉ hiện tại + 0.5) / (khoảng nghỉ trung bình đã làm mượt).
+
+    μ_i = (tổng khoảng nghỉ đã khép + prior·μ0) / (số khoảng + prior).
+    μ0 = số ký hiệu / số số mỗi kỳ (Mega: 45/6 = 7,5). Số ít lần xuất hiện
+    không làm μ nhảy cực đoan.
+    """
+    mu = (np.asarray(gap_sum, dtype=np.float64) + prior * mu0) / (
+        np.asarray(gap_n, dtype=np.float64) + prior
+    )
+    score = (np.asarray(open_gap, dtype=np.float64) + 0.5) / np.maximum(mu, 1e-9)
+    return _softmax_nonneg(score)
+
+
+def _update_gaps(last_seen, gap_sum, gap_n, t: int, ev: list[int], offset: int) -> None:
+    seen = set()
+    for x in ev:
+        i = x - offset
+        if i in seen or i < 0 or i >= len(last_seen):
+            continue
+        seen.add(i)
+        if last_seen[i] >= 0:
+            gap_sum[i] += t - last_seen[i]
+            gap_n[i] += 1
+        last_seen[i] = t
+
+
+def _models_for_events(
+    events: list[list[int]],
+    n_symbols: int,
+    offset: int,
+    k: int,
+    dates: list[str] | None = None,
+    stations: list[str] | None = None,
+    weekday: int | None = None,
+    station: str | None = None,
+    keys: tuple = MODEL_KEYS,
+) -> tuple[dict[str, ModelResult], dict, dict]:
+    """Tính mô hình trên toàn bộ lịch sử. Trả về (models, weekday_models, station_models)."""
     counts = np.zeros(n_symbols, dtype=np.float64)
     for ev in events:
         for x in ev:
-            counts[x - offset] += 1
-    out: dict[str, ModelResult] = {}
+            if 0 <= x - offset < n_symbols:
+                counts[x - offset] += 1
+    p_global = bayes_frequency(counts)
+    uni = uniform_probs(n_symbols)
+    rec = recency_weights(events, n_symbols, offset) if events else uni
+    mark = markov_from_last(events, n_symbols, offset) if events else uni
+
+    # chu kỳ / khoảng nghỉ
+    last_seen = np.full(n_symbols, -1, dtype=int)
+    gap_sum = np.zeros(n_symbols, dtype=np.float64)
+    gap_n = np.zeros(n_symbols, dtype=np.float64)
+    sizes = [len(ev) or 1 for ev in events]
+    mu0 = n_symbols / max((sum(sizes) / max(len(sizes), 1)), 1.0)
+    for t, ev in enumerate(events):
+        _update_gaps(last_seen, gap_sum, gap_n, t, ev, offset)
+    T = len(events)
+    open_gap = np.where(last_seen >= 0, T - last_seen, T + 1)
+    gap = gap_probs_from_state(open_gap, gap_sum, gap_n, mu0)
+
+    weekday_models: dict[int, ModelResult] = {}
+    station_models: dict[str, ModelResult] = {}
+    wd_counts = [np.zeros(n_symbols, dtype=np.float64) for _ in range(7)]
+    st_counts: dict[str, np.ndarray] = {}
+    if dates:
+        from datetime import date as _date
+        for ev, iso in zip(events, dates):
+            try:
+                w = _date.fromisoformat(iso).weekday()
+            except ValueError:
+                continue
+            for x in ev:
+                i = x - offset
+                if 0 <= i < n_symbols:
+                    wd_counts[w][i] += 1
+        for w in range(7):
+            probs = shrink_to_global(wd_counts[w], p_global)
+            top, tp = _pick_top_symbols(probs, k, offset)
+            weekday_models[w] = ModelResult("weekday", f"{MODEL_LABELS['weekday']} ({WEEKDAY_VI[w]})", probs, top, tp)
+    if stations:
+        for ev, st in zip(events, stations):
+            arr = st_counts.setdefault(st, np.zeros(n_symbols, dtype=np.float64))
+            for x in ev:
+                i = x - offset
+                if 0 <= i < n_symbols:
+                    arr[i] += 1
+        for st, arr in st_counts.items():
+            probs = shrink_to_global(arr, p_global)
+            top, tp = _pick_top_symbols(probs, k, offset)
+            station_models[st] = ModelResult("station", f"{MODEL_LABELS['station']} ({st})", probs, top, tp)
+
+    if weekday is None and dates:
+        from datetime import date as _date
+        try:
+            weekday = _date.fromisoformat(dates[-1]).weekday()
+        except ValueError:
+            weekday = None
+    if station is None and stations:
+        station = stations[-1]
+
+    if weekday is not None and weekday in weekday_models:
+        wd_probs = weekday_models[weekday].probs
+        wd_label = weekday_models[weekday].label
+    else:
+        wd_probs, wd_label = p_global, MODEL_LABELS["weekday"]
+    if station and station in station_models:
+        st_probs = station_models[station].probs
+        st_label = station_models[station].label
+    else:
+        st_probs, st_label = (p_global if station_models else uni), MODEL_LABELS["station"]
+
     specs = {
-        "uniform": uniform_probs(n_symbols),
-        "bayes": bayes_frequency(counts),
-        "recency": recency_weights(events, n_symbols, offset) if events else uniform_probs(n_symbols),
-        "markov": markov_from_last(events, n_symbols, offset) if events else uniform_probs(n_symbols),
+        "uniform": (uni, MODEL_LABELS["uniform"]),
+        "bayes": (p_global, MODEL_LABELS["bayes"]),
+        "recency": (rec, MODEL_LABELS["recency"]),
+        "markov": (mark, MODEL_LABELS["markov"]),
+        "gap": (gap, MODEL_LABELS["gap"]),
+        "weekday": (wd_probs, wd_label),
+        "station": (st_probs, st_label),
     }
-    for key, probs in specs.items():
+    out: dict[str, ModelResult] = {}
+    for key in keys:
+        probs, lab = specs[key]
         top, tp = _pick_top_symbols(probs, k, offset)
-        out[key] = ModelResult(key, MODEL_LABELS[key], probs, top, tp)
-    return out
+        out[key] = ModelResult(key, lab, probs, top, tp)
+    return out, weekday_models, station_models
 
 
 def _walk_forward(
@@ -209,48 +346,78 @@ def _walk_forward(
     k: int,
     min_hist: int,
     hit_fn: Callable[[list[int], list[int]], tuple[int, int]],
+    dates: list[str] | None = None,
+    stations: list[str] | None = None,
+    keys: tuple = MODEL_KEYS,
 ) -> list[BacktestRow]:
     """hit_fn(predicted_symbols, actual_symbols) -> (hits, opportunities)."""
     n = len(events)
     if n <= min_hist + 1:
         return [
             BacktestRow(key, MODEL_LABELS[key], 0, 0, 0, 0.0, k / n_symbols, 1.0)
-            for key in MODEL_KEYS
+            for key in keys
         ]
 
+    from datetime import date as _date
+
+    weekdays = []
+    if dates:
+        for iso in dates:
+            try:
+                weekdays.append(_date.fromisoformat(iso).weekday())
+            except ValueError:
+                weekdays.append(0)
+    else:
+        weekdays = [0] * n
+    st_list = list(stations) if stations else [""] * n
+
     counts = np.zeros(n_symbols, dtype=np.float64)
-    # Markov: incremental transition
     trans = np.full((n_symbols, n_symbols), DIRICHLET_ALPHA, dtype=np.float64)
     rec_w = np.zeros(n_symbols, dtype=np.float64)
     lam = math.log(2.0) / max(RECENCY_HALFLIFE, 1e-9)
-
-    # Khởi tạo trên min_hist kỳ đầu
-    for t in range(min_hist):
-        for x in events[t]:
-            counts[x - offset] += 1
-        if t >= 1:
-            a, b = events[t - 1], events[t]
-            if a and b:
-                inc = 1.0 / len(a)
-                for i in a:
-                    for j in b:
-                        trans[i - offset, j - offset] += inc
-
-    # Recency trên cửa sổ mở rộng: công thức w ∝ sum exp(-lam*(T-t)).
-    # Khi thêm một kỳ, nhân tất cả trọng số cũ với exp(-lam) rồi cộng kỳ mới (age=0).
     decay = math.exp(-lam)
-    for t in range(min_hist):
-        rec_w *= decay
-        for x in events[t]:
-            rec_w[x - offset] += 1.0
+    last_seen = np.full(n_symbols, -1, dtype=int)
+    gap_sum = np.zeros(n_symbols, dtype=np.float64)
+    gap_n = np.zeros(n_symbols, dtype=np.float64)
+    wd_counts = [np.zeros(n_symbols, dtype=np.float64) for _ in range(7)]
+    st_counts: dict[str, np.ndarray] = {}
+    sizes = [len(ev) or 1 for ev in events]
+    mu0 = n_symbols / max((sum(sizes) / max(len(sizes), 1)), 1.0)
 
-    tallies = {key: [0, 0, 0] for key in MODEL_KEYS}  # hits, opportunities, trials
-    random_p = None  # set from first opportunity ratio
+    def _add_ev(t: int, ev: list[int], do_markov_from_prev: bool) -> None:
+        if do_markov_from_prev and t >= 1 and events[t - 1] and ev:
+            inc = 1.0 / len(events[t - 1])
+            for i in events[t - 1]:
+                for j in ev:
+                    trans[i - offset, j - offset] += inc
+        rec_w_update = True
+
+    for t in range(min_hist):
+        ev = events[t]
+        for x in ev:
+            counts[x - offset] += 1
+            wd_counts[weekdays[t]][x - offset] += 1
+        st = st_list[t]
+        if st:
+            arr = st_counts.setdefault(st, np.zeros(n_symbols, dtype=np.float64))
+            for x in ev:
+                arr[x - offset] += 1
+        if t >= 1 and events[t - 1] and ev:
+            inc = 1.0 / len(events[t - 1])
+            for i in events[t - 1]:
+                for j in ev:
+                    trans[i - offset, j - offset] += inc
+        rec_w *= decay
+        for x in ev:
+            rec_w[x - offset] += 1.0
+        _update_gaps(last_seen, gap_sum, gap_n, t, ev, offset)
+
+    tallies = {key: [0, 0, 0] for key in keys}
 
     for t in range(min_hist, n):
         actual = events[t]
+        p_global = bayes_frequency(counts)
         uni = uniform_probs(n_symbols)
-        bayes = bayes_frequency(counts)
         rec = _softmax_nonneg(rec_w + DIRICHLET_ALPHA / max(t, 1))
         if events[t - 1]:
             row_sums = trans.sum(axis=1, keepdims=True)
@@ -261,43 +428,56 @@ def _walk_forward(
             mark = _softmax_nonneg(acc)
         else:
             mark = uni
-        preds = {
-            "uniform": _pick_top_symbols(uni, k, offset)[0],
-            "bayes": _pick_top_symbols(bayes, k, offset)[0],
-            "recency": _pick_top_symbols(rec, k, offset)[0],
-            "markov": _pick_top_symbols(mark, k, offset)[0],
+        open_gap = np.where(last_seen >= 0, t - last_seen, t + 1)
+        gap = gap_probs_from_state(open_gap, gap_sum, gap_n, mu0)
+        wd = weekdays[t]
+        wd_p = shrink_to_global(wd_counts[wd], p_global)
+        st = st_list[t]
+        if st and st in st_counts:
+            st_p = shrink_to_global(st_counts[st], p_global)
+        else:
+            st_p = p_global
+        probs_map = {
+            "uniform": uni,
+            "bayes": p_global,
+            "recency": rec,
+            "markov": mark,
+            "gap": gap,
+            "weekday": wd_p,
+            "station": st_p,
         }
-        for key, pred in preds.items():
+        for key in keys:
+            pred = _pick_top_symbols(probs_map[key], k, offset)[0]
             h, opp = hit_fn(pred, actual)
             tallies[key][0] += h
             tallies[key][1] += opp
             tallies[key][2] += 1
         # cập nhật sau khi dự đoán kỳ t
-        if events[t - 1] and actual:
+        ev = actual
+        if events[t - 1] and ev:
             inc = 1.0 / len(events[t - 1])
             for i in events[t - 1]:
-                for j in actual:
+                for j in ev:
                     trans[i - offset, j - offset] += inc
         rec_w *= decay
-        for x in actual:
+        for x in ev:
             counts[x - offset] += 1
             rec_w[x - offset] += 1.0
+            wd_counts[wd][x - offset] += 1
+        if st:
+            arr = st_counts.setdefault(st, np.zeros(n_symbols, dtype=np.float64))
+            for x in ev:
+                arr[x - offset] += 1
+        _update_gaps(last_seen, gap_sum, gap_n, t, ev, offset)
 
     rows = []
-    for key in MODEL_KEYS:
+    for key in keys:
         hits, opp, trials = tallies[key]
-        # p0: với Mega, mỗi số trong top-k có P(trúng) = |actual|/n_symbols nếu chọn ngẫu nhiên không hoàn lại
-        # dùng nhị thức: X=hits, n=opp, p = k/n_symbols khi opp = k mỗi kỳ (Mega)
-        # hoặc p = k/n_symbols khi dự đoán tập hợp.
         if opp <= 0:
             p0 = k / n_symbols
             pv = 1.0
             rate = 0.0
         else:
-            # kỳ vọng ngẫu nhiên: với mỗi "cơ hội" (mỗi số thực tế), P(nằm trong top-k) = k/n_symbols
-            # hit_fn cho Mega: hits = |pred ∩ actual|, opp = k  (cũng = 6)
-            # Cho GĐB: hits = 1/0, opp = 1, so sánh với k/100
-            # Cho all prizes: hits = số giải có lô trong top-k, opp = số giải
             p0 = k / n_symbols
             rate = hits / opp
             pv = binomial_sf(hits, opp, p0)
@@ -333,8 +513,6 @@ def _mn_events(conn: sqlite3.Connection, gdb_only: bool) -> list[tuple[str, str,
     else:
         q = "SELECT draw_date, station_code, value FROM xsmn_prize ORDER BY draw_date, station_code, prize, position"
     rows = conn.execute(q).fetchall()
-    # gộp theo (ngày, đài) để Markov chuyển từ kỳ đài đó... nhưng đài quay theo thứ, không liên tiếp mỗi ngày.
-    # Dùng chuỗi theo thời gian: mỗi lượt (ngày, đài) là một "kỳ".
     grouped: dict[tuple[str, str], list[int]] = {}
     order: list[tuple[str, str]] = []
     for r in rows:
@@ -361,7 +539,6 @@ def _hit_each(pred: list[int], actual: list[int]) -> tuple[int, int]:
     return sum(1 for x in actual if x in ps), len(actual) if actual else 0
 
 
-# Cache theo (kind, n_history, last_key) — tính khi cần.
 _CACHE: dict[tuple, PredictBundle] = {}
 
 
@@ -369,17 +546,37 @@ def clear_cache() -> None:
     _CACHE.clear()
 
 
+_NOTES = (
+    "Ba mô hình thêm (làm mượt Bayes, mẫu nhỏ không bị thổi phồng): "
+    "• Chu kỳ/khoảng nghỉ: so khoảng thời gian từ lần xuất hiện gần nhất với khoảng nghỉ trung bình đã co về kỳ vọng "
+    "(Mega ~7,5 kỳ; lô tùy số giải mỗi lượt). "
+    "• Theo thứ: tần suất chỉ các kỳ cùng thứ (Mega: Tư/Sáu/CN; miền Nam: Thứ 2–CN), co về tần suất chung. "
+    "• Theo đài (chỉ miền Nam): tần suất tại đúng đài của lượt đó, cũng co về tần suất chung."
+)
+
+
 def predict_mega(conn: sqlite3.Connection, k: int = 6) -> PredictBundle:
     rows = _mega_events(conn)
     events = [r[2] for r in rows]
+    dates = [r[1] for r in rows]
     last = rows[-1] if rows else None
     cache_key = ("mega", len(rows), last[0] if last else "", k)
     if cache_key in _CACHE:
         return _CACHE[cache_key]
-    models = _models_for_events(events, 45, 1, k)
-    bt = _walk_forward(events, 45, 1, k, min_hist=max(100, k * 10), hit_fn=_hit_set)
+    keys = MODEL_KEYS_MEGA
+    models, wd_m, st_m = _models_for_events(
+        events, 45, 1, k, dates=dates, stations=None, keys=keys
+    )
+    bt = _walk_forward(
+        events, 45, 1, k, min_hist=max(100, k * 10), hit_fn=_hit_set,
+        dates=dates, stations=None, keys=keys,
+    )
     labels = [f"{i:02d}" for i in range(1, 46)]
     last_label = f"kỳ {last[0]} — {last[1]}" if last else "chưa có dữ liệu"
+    default_wd = None
+    if dates:
+        from datetime import date as _date
+        default_wd = _date.fromisoformat(dates[-1]).weekday()
     bundle = PredictBundle(
         kind="mega",
         title="Mega 6/45 — xác suất từng số (01–45)",
@@ -391,6 +588,12 @@ def predict_mega(conn: sqlite3.Connection, k: int = 6) -> PredictBundle:
         backtest=bt,
         n_history=len(rows),
         last_label=last_label,
+        weekday_models=wd_m,
+        station_models=st_m,
+        default_weekday=default_wd,
+        default_station=None,
+        model_notes=_NOTES,
+        keys=keys,
     )
     _CACHE[cache_key] = bundle
     return bundle
@@ -399,18 +602,23 @@ def predict_mega(conn: sqlite3.Connection, k: int = 6) -> PredictBundle:
 def predict_mn(conn: sqlite3.Connection, gdb_only: bool = True, k: int = 10) -> PredictBundle:
     rows = _mn_events(conn, gdb_only=gdb_only)
     events = [r[2] for r in rows]
+    dates = [r[0] for r in rows]
+    stations = [r[1] for r in rows]
     last = rows[-1] if rows else None
     kind = "mn_gdb" if gdb_only else "mn_all"
     cache_key = (kind, len(rows), f"{last[0]}-{last[1]}" if last else "", k)
     if cache_key in _CACHE:
         return _CACHE[cache_key]
-    models = _models_for_events(events, 100, 0, k)
-    hit = _hit_each if not gdb_only else _hit_set
-    # GĐB: 1 số/kỳ đài, top-k=10, hit = 1 nếu trúng trong top 10; opp = k nếu dùng _hit_set
-    # _hit_set với actual 1 phần tử: hits 0/1, opp = k → rate lệch. Dùng _hit_each cho GĐB luôn.
+    keys = MODEL_KEYS
+    models, wd_m, st_m = _models_for_events(
+        events, 100, 0, k, dates=dates, stations=stations, keys=keys
+    )
     hit = _hit_each
     min_hist = 300 if gdb_only else 400
-    bt = _walk_forward(events, 100, 0, k, min_hist=min_hist, hit_fn=hit)
+    bt = _walk_forward(
+        events, 100, 0, k, min_hist=min_hist, hit_fn=hit,
+        dates=dates, stations=stations, keys=keys,
+    )
     labels = [f"{i:02d}" for i in range(100)]
     last_label = f"{last[0]} · {last[1]}" if last else "chưa có dữ liệu"
     title = (
@@ -418,6 +626,10 @@ def predict_mn(conn: sqlite3.Connection, gdb_only: bool = True, k: int = 10) -> 
         if gdb_only
         else "Miền Nam — lô 2 số mọi giải (00–99)"
     )
+    default_wd = None
+    if dates:
+        from datetime import date as _date
+        default_wd = _date.fromisoformat(dates[-1]).weekday()
     bundle = PredictBundle(
         kind=kind,
         title=title,
@@ -429,6 +641,12 @@ def predict_mn(conn: sqlite3.Connection, gdb_only: bool = True, k: int = 10) -> 
         backtest=bt,
         n_history=len(rows),
         last_label=last_label,
+        weekday_models=wd_m,
+        station_models=st_m,
+        default_weekday=default_wd,
+        default_station=stations[-1] if stations else None,
+        model_notes=_NOTES,
+        keys=keys,
     )
     _CACHE[cache_key] = bundle
     return bundle

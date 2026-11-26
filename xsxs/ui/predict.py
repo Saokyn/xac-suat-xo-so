@@ -1,5 +1,8 @@
+# -*- coding: utf-8 -*-
 """Tab mô hình dự đoán xác suất — bảng, biểu đồ, top picks, backtest, ghi chú trung thực."""
 from __future__ import annotations
+
+from dataclasses import replace
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QThread, Signal
 from PySide6.QtWidgets import (
@@ -17,41 +20,66 @@ from PySide6.QtWidgets import (
 )
 
 from xsxs.db import connect
-from xsxs.predict import HONEST_NOTE, MODEL_KEYS, PredictBundle, predict_mega, predict_mn
+from xsxs.predict import (
+    HONEST_NOTE,
+    MODEL_LABELS,
+    WEEKDAY_VI,
+    PredictBundle,
+    predict_mega,
+    predict_mn,
+)
 from xsxs.ui.chart import FrequencyChart
+from xsxs.xsmn_stations import CODE_TO_NAME
 
 
 def _pct(p: float, digits: int = 3) -> str:
     return f"{p * 100:.{digits}f}%".replace(".", ",")
 
 
+_CHART_ITEMS = (
+    ("bayes", "Biểu đồ: Tần suất (Bayes)"),
+    ("recency", "Biểu đồ: Gần đây"),
+    ("markov", "Biểu đồ: Markov"),
+    ("gap", "Biểu đồ: Chu kỳ / khoảng nghỉ"),
+    ("weekday", "Biểu đồ: Theo thứ"),
+    ("station", "Biểu đồ: Theo đài"),
+    ("uniform", "Biểu đồ: Đều (cơ sở)"),
+)
+
+
 class ProbTableModel(QAbstractTableModel):
     def __init__(self):
         super().__init__()
         self._rows: list[tuple] = []
-        self._headers = ["Số", "Đều", "Tần suất (Bayes)", "Gần đây", "Markov"]
+        self._headers = ["Số"]
+        self._keys: tuple[str, ...] = ()
 
     def set_bundle(self, bundle: PredictBundle, sort_key: str = "bayes"):
         self.beginResetModel()
+        keys = tuple(bundle.keys)
+        self._keys = keys
+        short = {
+            "uniform": "Đều",
+            "bayes": "Bayes",
+            "recency": "Gần đây",
+            "markov": "Markov",
+            "gap": "Chu kỳ",
+            "weekday": "Theo thứ",
+            "station": "Theo đài",
+        }
+        self._headers = ["Số"] + [short.get(k, MODEL_LABELS[k]) for k in keys]
         models = bundle.models
         n = bundle.n_symbols
-        off = bundle.offset
         order = list(range(n))
         if sort_key in models:
             probs = models[sort_key].probs
             order = sorted(order, key=lambda i: (-float(probs[i]), i))
         rows = []
         for i in order:
-            label = bundle.labels[i]
-            rows.append(
-                (
-                    label,
-                    float(models["uniform"].probs[i]),
-                    float(models["bayes"].probs[i]),
-                    float(models["recency"].probs[i]),
-                    float(models["markov"].probs[i]),
-                )
-            )
+            row = [bundle.labels[i]]
+            for k in keys:
+                row.append(float(models[k].probs[i]))
+            rows.append(tuple(row))
         self._rows = rows
         self.endResetModel()
 
@@ -59,11 +87,12 @@ class ProbTableModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self._rows)
 
     def columnCount(self, parent=QModelIndex()):
-        return 5
+        return max(1, len(self._headers))
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
-            return self._headers[section]
+            if 0 <= section < len(self._headers):
+                return self._headers[section]
         return None
 
     def data(self, index, role=Qt.DisplayRole):
@@ -134,13 +163,21 @@ class PredictPage(QWidget):
             self.scope.addItem("Lô 2 số mọi giải", False)
             self.scope.currentIndexChanged.connect(self._on_scope)
             top.addWidget(self.scope)
+        self.wd_box = QComboBox()
+        self.wd_box.setMinimumWidth(120)
+        self.wd_box.currentIndexChanged.connect(self._on_selector)
+        top.addWidget(QLabel("Thứ:"))
+        top.addWidget(self.wd_box)
+        if kind == "mn":
+            self.st_box = QComboBox()
+            self.st_box.setMinimumWidth(140)
+            self.st_box.currentIndexChanged.connect(self._on_selector)
+            top.addWidget(QLabel("Đài:"))
+            top.addWidget(self.st_box)
         self.model_box = QComboBox()
-        for key, label in (
-            ("bayes", "Biểu đồ: Tần suất (Bayes)"),
-            ("recency", "Biểu đồ: Gần đây"),
-            ("markov", "Biểu đồ: Markov"),
-            ("uniform", "Biểu đồ: Đều (cơ sở)"),
-        ):
+        for key, label in _CHART_ITEMS:
+            if kind != "mn" and key == "station":
+                continue
             self.model_box.addItem(label, key)
         self.model_box.currentIndexChanged.connect(self._on_model)
         top.addWidget(self.model_box)
@@ -180,7 +217,7 @@ class PredictPage(QWidget):
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.verticalHeader().setDefaultSectionSize(24)
-        self.table.setColumnWidth(0, 50)
+        self.table.setColumnWidth(0, 44)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
         left.addWidget(self.table, 1)
@@ -203,7 +240,14 @@ class PredictPage(QWidget):
 
     def _on_model(self):
         if self._bundle:
-            self._fill_chart(self._bundle)
+            self._fill_chart(self._display_bundle())
+
+    def _on_selector(self):
+        if self._bundle:
+            shown = self._display_bundle()
+            self._fill_chart(shown)
+            self._fill_picks(shown)
+            self.model.set_bundle(shown, sort_key=self.model_box.currentData() or "bayes")
 
     def ensure_computed(self):
         if self._bundle is None and (self._worker is None or not self._worker.isRunning()):
@@ -224,35 +268,68 @@ class PredictPage(QWidget):
         self.sub.setText("Không tính được: " + err)
         self._worker = None
 
+    def _fill_selector_boxes(self, bundle: PredictBundle):
+        self.wd_box.blockSignals(True)
+        self.wd_box.clear()
+        wds = sorted(bundle.weekday_models.keys())
+        for w in wds:
+            self.wd_box.addItem(WEEKDAY_VI[w], w)
+        if bundle.default_weekday in bundle.weekday_models:
+            idx = list(wds).index(bundle.default_weekday)
+            self.wd_box.setCurrentIndex(idx)
+        self.wd_box.blockSignals(False)
+        if self.kind == "mn":
+            self.st_box.blockSignals(True)
+            self.st_box.clear()
+            codes = sorted(bundle.station_models.keys(), key=lambda c: CODE_TO_NAME.get(c, c))
+            for c in codes:
+                self.st_box.addItem(CODE_TO_NAME.get(c, c), c)
+            if bundle.default_station in bundle.station_models:
+                self.st_box.setCurrentIndex(codes.index(bundle.default_station))
+            self.st_box.blockSignals(False)
+
+    def _display_bundle(self) -> PredictBundle:
+        b = self._bundle
+        models = dict(b.models)
+        wd = self.wd_box.currentData()
+        if wd is not None and wd in b.weekday_models:
+            models["weekday"] = b.weekday_models[wd]
+        if self.kind == "mn" and hasattr(self, "st_box"):
+            st = self.st_box.currentData()
+            if st and st in b.station_models:
+                models["station"] = b.station_models[st]
+        return replace(b, models=models)
+
     def _on_ok(self, bundle: PredictBundle):
         self.btn_run.setEnabled(True)
         self._bundle = bundle
+        self._worker = None
         self.head.setText(bundle.title)
         self.sub.setText(
             f"{bundle.n_history:,} kỳ/lượt trong mẫu · mới nhất {bundle.last_label}. ".replace(",", ".")
-            + "Xác suất là phân bố trên các số (tổng = 100%)."
+            + "Xác suất là phân bố trên các số (tổng = 100%). "
+            "Ô «Thứ» / «Đài» chỉ đổi xác suất đang xem; backtest vẫn dùng đúng thứ/đài của từng lượt lịch sử."
         )
-        self.model.set_bundle(bundle, sort_key=self.model_box.currentData() or "bayes")
-        self._fill_chart(bundle)
-        self._fill_picks(bundle)
+        self._fill_selector_boxes(bundle)
+        shown = self._display_bundle()
+        self._fill_chart(shown)
+        self._fill_picks(shown)
         self._fill_backtest(bundle)
-        self._worker = None
+        self.model.set_bundle(shown, sort_key=self.model_box.currentData() or "bayes")
 
     def _fill_chart(self, bundle: PredictBundle):
         key = self.model_box.currentData() or "bayes"
+        if key not in bundle.models:
+            key = "bayes"
         model = bundle.models[key]
         mode = "mega" if bundle.kind == "mega" else "loto"
         self.chart.set_probs(list(model.probs), bundle.uniform, mode=mode, caption=model.label)
-        self.model.set_bundle(bundle, sort_key=key)
 
     def _fill_picks(self, bundle: PredictBundle):
         parts = []
-        for key in MODEL_KEYS:
+        for key in bundle.keys:
             m = bundle.models[key]
-            if bundle.kind == "mega":
-                nums = " ".join(f"{n:02d}" for n in m.top)
-            else:
-                nums = " ".join(f"{n:02d}" for n in m.top)
+            nums = " ".join(f"{n:02d}" for n in m.top)
             parts.append(f"<b>{m.label}:</b> {nums}")
         self.picks.setText("Top picks — " + " &nbsp;·&nbsp; ".join(parts))
 
@@ -261,7 +338,10 @@ class PredictPage(QWidget):
             return f"{int(n):,}".replace(",", ".")
 
         lines = [
-            "Walk-forward vs ngẫu nhiên (p nhị thức một phía). p < 0,05 không phải ‘bắt số’."
+            "Walk-forward vs ngẫu nhiên (p nhị thức một phía, H1: tỉ lệ trúng > ngẫu nhiên). "
+            "p < 0,05 chỉ là tín hiệu trên mẫu quá khứ, không phải công cụ bắt số. "
+            "Đã chạy nhiều mô hình trên cùng dữ liệu; một p nhỏ có thể gặp do kiểm định lặp. "
+            "Hiệu ứng (nếu có) cần xem cả độ lệch phần trăm, không chỉ p."
         ]
         for r in bundle.backtest:
             if r.opportunities <= 0:
@@ -272,4 +352,7 @@ class PredictPage(QWidget):
                 f"• {r.label}: {_pct(r.hit_rate, 2)} (ngẫu nhiên {_pct(r.random_rate, 2)}), "
                 f"p={pv} — {grp(r.hits)}/{grp(r.opportunities)} trong {grp(r.n_trials)} lượt"
             )
+        if bundle.model_notes:
+            lines.append("")
+            lines.append(bundle.model_notes)
         self.bt.setPlainText("\n".join(lines))
