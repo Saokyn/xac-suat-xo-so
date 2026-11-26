@@ -199,19 +199,9 @@ class MainWindow(QMainWindow):
 
     def _build_header(self):
         header = QHBoxLayout()
-        titles = QVBoxLayout()
-        t = QLabel(APPNAME)
-        t.setObjectName("title")
-        s = QLabel("Thống kê và kiểm chứng xác suất xổ số  ·  bản dùng cá nhân, offline")
-        s.setObjectName("subtitle")
-        titles.addWidget(t)
-        titles.addWidget(s)
-        self.ver_lab = QLabel(f"Phiên bản {VERSION}  ·  Giới thiệu")
-        self.ver_lab.setObjectName("link")
-        self.ver_lab.setCursor(Qt.PointingHandCursor)
-        self.ver_lab.mousePressEvent = lambda e: self.sw_upd.show_about()
-        titles.addWidget(self.ver_lab)
-        header.addLayout(titles, 1)
+        title = QLabel(APPNAME)
+        title.setObjectName("title")
+        header.addWidget(title, 1, Qt.AlignVCenter)
 
         right = QVBoxLayout()
         controls = QHBoxLayout()

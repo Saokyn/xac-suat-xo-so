@@ -163,10 +163,17 @@ def load_gdb6_sample(conn: sqlite3.Connection) -> Gdb6Sample:
     )
 
 
-def _matches(row: Gdb6Row, weekday: int | None, station: str | None) -> bool:
+def _matches(
+    row: Gdb6Row,
+    weekday: int | None,
+    station: str | None,
+    allowed_stations: tuple[str, ...] | list[str] | set[str] | None = None,
+) -> bool:
     if weekday is not None and row.weekday != weekday:
         return False
     if station is not None and row.station != station:
+        return False
+    if allowed_stations is not None and row.station not in allowed_stations:
         return False
     return True
 
@@ -175,10 +182,11 @@ def digit_counts(
     rows: tuple[Gdb6Row, ...] | list[Gdb6Row],
     weekday: int | None = None,
     station: str | None = None,
+    allowed_stations: tuple[str, ...] | list[str] | set[str] | None = None,
 ) -> np.ndarray:
     counts = np.zeros((N_POS, N_DIGIT), dtype=np.float64)
     for row in rows:
-        if not _matches(row, weekday, station):
+        if not _matches(row, weekday, station, allowed_stations):
             continue
         for pos, dig in enumerate(row.digits):
             counts[pos, dig] += 1
@@ -232,6 +240,7 @@ def walk_forward_gdb6(
     station: str | None = None,
     min_hist: int = MIN_HIST,
     alpha: float = DIRICHLET_ALPHA,
+    allowed_stations: tuple[str, ...] | list[str] | set[str] | None = None,
 ) -> Gdb6Backtest:
     """Walk-forward: chỉ dùng các lượt khớp bộ lọc; cập nhật sau mỗi lần đoán."""
     counts = np.zeros((N_POS, N_DIGIT), dtype=np.float64)
@@ -240,7 +249,7 @@ def walk_forward_gdb6(
     full_hits = 0
     trials = 0
     for row in rows:
-        if not _matches(row, weekday, station):
+        if not _matches(row, weekday, station, allowed_stations):
             continue
         if n_hist >= min_hist:
             trials += 1
@@ -305,8 +314,11 @@ def make_view(
     station: str | None,
     station_name: str | None = None,
     alpha: float = DIRICHLET_ALPHA,
+    allowed_stations: tuple[str, ...] | list[str] | set[str] | None = None,
 ) -> Gdb6View:
-    counts = digit_counts(sample.rows, weekday=weekday, station=station)
+    counts = digit_counts(
+        sample.rows, weekday=weekday, station=station, allowed_stations=allowed_stations
+    )
     n = int(counts[0].sum())
     probs = digit_probs(counts, alpha=alpha)
     pred = predicted_digits(probs)
@@ -315,10 +327,16 @@ def make_view(
     for p in pred_p:
         joint *= p
     alts = top_alternatives(probs, k=N_ALTERNATIVES)
-    key = (weekday, station, MIN_HIST, alpha)
+    allowed_key = tuple(sorted(allowed_stations)) if allowed_stations is not None else None
+    key = (weekday, station, allowed_key, MIN_HIST, alpha)
     if key not in sample._bt_cache:
         sample._bt_cache[key] = walk_forward_gdb6(
-            sample.rows, weekday=weekday, station=station, min_hist=MIN_HIST, alpha=alpha
+            sample.rows,
+            weekday=weekday,
+            station=station,
+            min_hist=MIN_HIST,
+            alpha=alpha,
+            allowed_stations=allowed_stations,
         )
     overall_key = (None, None, MIN_HIST, alpha)
     if overall_key not in sample._bt_cache:

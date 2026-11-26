@@ -192,6 +192,7 @@ class PredictBundle:
     default_station: str | None = None
     model_notes: str = ""
     keys: tuple = MODEL_KEYS
+    filter_label: str = ""
 
 
 def _pick_top_symbols(probs: np.ndarray, k: int, offset: int) -> tuple[list[int], list[float]]:
@@ -650,3 +651,185 @@ def predict_mn(conn: sqlite3.Connection, gdb_only: bool = True, k: int = 10) -> 
     )
     _CACHE[cache_key] = bundle
     return bundle
+
+
+@dataclass
+class PredictSource:
+    """Toàn bộ chuỗi sự kiện để tính lại mô hình theo bộ lọc Thứ / Đài."""
+
+    kind: str
+    title: str
+    events: list
+    dates: list[str]
+    stations: list[str] | None
+    n_symbols: int
+    offset: int
+    k: int
+    keys: tuple
+    labels: list[str]
+    uniform: float
+    min_hist: int
+    n_total: int
+
+
+def load_predict_source(conn: sqlite3.Connection, kind: str, gdb_only: bool = True, k: int | None = None) -> PredictSource:
+    if kind == "mega":
+        rows = _mega_events(conn)
+        ev = [r[2] for r in rows]
+        dates = [r[1] for r in rows]
+        kk = 6 if k is None else k
+        return PredictSource(
+            kind="mega",
+            title="Mega 6/45 — xác suất từng số (01–45)",
+            events=ev,
+            dates=dates,
+            stations=None,
+            n_symbols=45,
+            offset=1,
+            k=kk,
+            keys=MODEL_KEYS_MEGA,
+            labels=[f"{i:02d}" for i in range(1, 46)],
+            uniform=1.0 / 45,
+            min_hist=max(100, kk * 10),
+            n_total=len(rows),
+        )
+    rows = _mn_events(conn, gdb_only=gdb_only)
+    ev = [r[2] for r in rows]
+    dates = [r[0] for r in rows]
+    stations = [r[1] for r in rows]
+    kk = 10 if k is None else k
+    label_kind = "mn_gdb" if gdb_only else "mn_all"
+    title = (
+        "Miền Nam — lô 2 số giải Đặc biệt (00–99)"
+        if gdb_only
+        else "Miền Nam — lô 2 số mọi giải (00–99)"
+    )
+    return PredictSource(
+        kind=label_kind,
+        title=title,
+        events=ev,
+        dates=dates,
+        stations=stations,
+        n_symbols=100,
+        offset=0,
+        k=kk,
+        keys=MODEL_KEYS,
+        labels=[f"{i:02d}" for i in range(100)],
+        uniform=0.01,
+        min_hist=300 if gdb_only else 400,
+        n_total=len(rows),
+    )
+
+
+def filter_source_rows(
+    source: PredictSource,
+    weekday: int | None = None,
+    station: str | None = None,
+    allowed_stations: tuple[str, ...] | list[str] | None = None,
+) -> tuple[list, list[str], list[str] | None]:
+    """Lọc sự kiện theo thứ / đài (pool = các đài thường lệ của thứ đó)."""
+    from datetime import date as _date
+
+    allowed = set(allowed_stations) if allowed_stations is not None else None
+    ev, dates, stations = [], [], []
+    src_st = source.stations
+    for i, event in enumerate(source.events):
+        iso = source.dates[i] if i < len(source.dates) else None
+        if weekday is not None:
+            if not iso:
+                continue
+            if _date.fromisoformat(iso).weekday() != weekday:
+                continue
+        st = src_st[i] if src_st is not None and i < len(src_st) else None
+        if station is not None and st != station:
+            continue
+        if allowed is not None and st not in allowed:
+            continue
+        ev.append(event)
+        dates.append(iso or "")
+        stations.append(st or "")
+    return ev, dates, (stations if src_st is not None else None)
+
+
+def bundle_for_slice(
+    source: PredictSource,
+    weekday: int | None = None,
+    station: str | None = None,
+    allowed_stations: tuple[str, ...] | list[str] | None = None,
+    filter_label: str = "",
+) -> PredictBundle:
+    """Tính mô hình + walk-forward đúng trên bộ lọc Thứ / Đài đang chọn."""
+    ev, dates, stations = filter_source_rows(
+        source, weekday=weekday, station=station, allowed_stations=allowed_stations
+    )
+    keys = source.keys
+    if ev:
+        models, wd_m, st_m = _models_for_events(
+            ev, source.n_symbols, source.offset, source.k,
+            dates=dates, stations=stations, keys=keys,
+            weekday=weekday, station=station,
+        )
+        hit = _hit_set if source.kind == "mega" else _hit_each
+        min_hist = min(source.min_hist, max(50, len(ev) // 5)) if ev else source.min_hist
+        # vẫn giữ ngưỡng tối thiểu hợp lý, không vượt quá mẫu
+        min_hist = min(min_hist, max(0, len(ev) - 10))
+        bt = _walk_forward(
+            ev, source.n_symbols, source.offset, source.k,
+            min_hist=min_hist, hit_fn=hit,
+            dates=dates, stations=stations, keys=keys,
+        )
+        last = None
+        if dates:
+            last = dates[-1]
+            if stations:
+                last = f"{dates[-1]} · {stations[-1]}"
+        last_label = last or "chưa có dữ liệu"
+        default_wd = weekday
+        if default_wd is None and dates:
+            from datetime import date as _date
+            default_wd = _date.fromisoformat(dates[-1]).weekday()
+        default_st = station if station else (stations[-1] if stations else None)
+        title = source.title
+        if filter_label:
+            title = f"{source.title}  ·  {filter_label}"
+        return PredictBundle(
+            kind=source.kind,
+            title=title,
+            n_symbols=source.n_symbols,
+            offset=source.offset,
+            labels=source.labels,
+            uniform=source.uniform,
+            models=models,
+            backtest=bt,
+            n_history=len(ev),
+            last_label=last_label,
+            weekday_models=wd_m,
+            station_models=st_m,
+            default_weekday=default_wd,
+            default_station=default_st,
+            model_notes=_NOTES,
+            keys=keys,
+            filter_label=filter_label,
+        )
+    # mẫu rỗng
+    uni = source.uniform
+    empty = {}
+    for key in keys:
+        probs = uniform_probs(source.n_symbols)
+        top, tp = _pick_top_symbols(probs, source.k, source.offset)
+        empty[key] = ModelResult(key, MODEL_LABELS[key], probs, top, tp)
+    return PredictBundle(
+        kind=source.kind,
+        title=source.title + (f"  ·  {filter_label}" if filter_label else ""),
+        n_symbols=source.n_symbols,
+        offset=source.offset,
+        labels=source.labels,
+        uniform=uni,
+        models=empty,
+        backtest=[],
+        n_history=0,
+        last_label="chưa có dữ liệu",
+        keys=keys,
+        filter_label=filter_label,
+        model_notes=_NOTES,
+    )

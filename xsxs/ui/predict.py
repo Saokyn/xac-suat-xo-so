@@ -2,8 +2,6 @@
 """Tab mô hình dự đoán xác suất — bảng, biểu đồ, top picks, backtest, ghi chú trung thực."""
 from __future__ import annotations
 
-from dataclasses import replace
-
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -26,13 +24,14 @@ from xsxs.predict import (
     MODEL_LABELS,
     WEEKDAY_VI,
     PredictBundle,
-    predict_mega,
-    predict_mn,
+    bundle_for_slice,
+    load_predict_source,
 )
 from xsxs.predict_gdb6 import load_gdb6_sample, make_view
 from xsxs.ui.chart import FrequencyChart
 from xsxs.ui.gdb6 import Gdb6Panel
 from xsxs.ui.scrollpage import wrap_page_scroll
+from xsxs.weekday_map import WeekdaySchedule, load_schedule, mega_weekdays_from_dates
 from xsxs.xsmn_stations import CODE_TO_NAME
 
 
@@ -126,15 +125,15 @@ class _ComputeWorker(QThread):
         try:
             conn = connect(self.db_path)
             try:
+                source = load_predict_source(conn, self.kind, gdb_only=self.gdb_only)
                 gdb6 = None
-                if self.kind == "mega":
-                    bundle = predict_mega(conn)
-                else:
-                    bundle = predict_mn(conn, gdb_only=self.gdb_only)
+                sched = None
+                if self.kind == "mn":
                     gdb6 = load_gdb6_sample(conn)
+                    sched = load_schedule(conn)
             finally:
                 conn.close()
-            self.ok.emit((bundle, gdb6))
+            self.ok.emit((source, gdb6, sched))
         except Exception as e:
             self.fail.emit(str(e))
 
@@ -147,8 +146,12 @@ class PredictPage(QWidget):
         self.db_path = db_path
         self.kind = kind
         self._bundle: PredictBundle | None = None
+        self._source = None
+        self._sched: WeekdaySchedule | None = None
+        self._slice_cache: dict = {}
         self._worker = None
         self._gdb_only = True
+        self._syncing = False
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -278,22 +281,24 @@ class PredictPage(QWidget):
 
     def _on_model(self):
         if self._bundle:
-            self._fill_chart(self._display_bundle())
+            self._fill_chart(self._bundle)
 
     def _on_selector(self):
-        if getattr(self, "_syncing_station", False):
+        if self._syncing:
             return
-        if self.kind == "mn" and hasattr(self, "st_box"):
-            self._rebuild_station_box()
-        if self._bundle:
-            shown = self._display_bundle()
-            self._fill_chart(shown)
-            self._fill_picks(shown)
-            self.model.set_bundle(shown, sort_key=self.model_box.currentData() or "bayes")
-        self._fill_gdb6()
+        sender = self.sender()
+        self._syncing = True
+        try:
+            if sender is self.wd_box and self.kind == "mn":
+                self._rebuild_station_box()
+            elif self.kind == "mn" and hasattr(self, "st_box") and sender is self.st_box:
+                self._rebuild_weekday_box()
+        finally:
+            self._syncing = False
+        self._refresh_from_selection()
 
     def ensure_computed(self):
-        if self._bundle is None and (self._worker is None or not self._worker.isRunning()):
+        if self._source is None and (self._worker is None or not self._worker.isRunning()):
             self.recompute()
 
     def recompute(self):
@@ -311,70 +316,73 @@ class PredictPage(QWidget):
         self.sub.setText("Không tính được: " + err)
         self._worker = None
 
-    def _fill_selector_boxes(self, bundle: PredictBundle):
+    def _available_weekdays(self) -> list[int]:
+        if self.kind == "mega":
+            dates = self._source.dates if self._source is not None else []
+            return list(mega_weekdays_from_dates(dates))
+        st = self.st_box.currentData() if hasattr(self, "st_box") else None
+        if st and self._sched is not None:
+            return list(self._sched.weekdays_for(st))
+        if self._sched is not None:
+            return list(self._sched.all_weekdays())
+        return list(range(7))
+
+    def _default_weekday(self) -> int | None:
+        avail = self._available_weekdays()
+        if self._source and self._source.dates:
+            from datetime import date as _date
+            w = _date.fromisoformat(self._source.dates[-1]).weekday()
+            if w in avail:
+                return w
+        return avail[0] if avail else None
+
+    def _fill_selector_boxes(self):
+        self._syncing = True
         self.wd_box.blockSignals(True)
+        if self.kind == "mn" and hasattr(self, "st_box"):
+            self.st_box.blockSignals(True)
+            # tạm để pool để danh sách thứ đủ 7 ngày
+            self.st_box.clear()
+            self.st_box.addItem("Tất cả đài", None)
+        wds = self._available_weekdays()
         self.wd_box.clear()
-        wds = sorted(bundle.weekday_models.keys())
         for w in wds:
             self.wd_box.addItem(WEEKDAY_VI[w], w)
-        if bundle.default_weekday in bundle.weekday_models:
-            idx = list(wds).index(bundle.default_weekday)
-            self.wd_box.setCurrentIndex(idx)
+        default = self._default_weekday()
+        if default in wds:
+            self.wd_box.setCurrentIndex(wds.index(default))
         self.wd_box.blockSignals(False)
-        if self.kind == "mn":
-            self._rebuild_station_box(prefer=None, default_pool=True)
-
-    def _display_bundle(self) -> PredictBundle:
-        b = self._bundle
-        models = dict(b.models)
-        wd = self.wd_box.currentData()
-        if wd is not None and wd in b.weekday_models:
-            models["weekday"] = b.weekday_models[wd]
         if self.kind == "mn" and hasattr(self, "st_box"):
-            st = self.st_box.currentData()
-            if st and st in b.station_models:
-                models["station"] = b.station_models[st]
-            elif st is None and wd is not None and wd in b.weekday_models:
-                wm = b.weekday_models[wd]
-                models["station"] = replace(
-                    wm,
-                    key="station",
-                    label=f"Theo đài (tất cả đài ngày {WEEKDAY_VI[wd]})",
-                )
-        return replace(b, models=models)
+            self.st_box.blockSignals(False)
+            self._rebuild_station_box(prefer=None, default_pool=True)
+        self._syncing = False
 
-    def _on_ok(self, result):
-        if isinstance(result, tuple):
-            bundle, gdb6 = result
-        else:
-            bundle, gdb6 = result, None
-        self.btn_run.setEnabled(True)
-        self._bundle = bundle
-        self._gdb6_sample = gdb6
-        self._worker = None
-        self.head.setText(bundle.title)
-        self.sub.setText(
-            f"{bundle.n_history:,} kỳ/lượt trong mẫu · mới nhất {bundle.last_label}. ".replace(",", ".")
-            + "Xác suất là phân bố trên các số (tổng = 100%). "
-            "Ô «Thứ» / «Đài» chỉ đổi xác suất đang xem; backtest vẫn dùng đúng thứ/đài của từng lượt lịch sử."
-        )
-        self._fill_selector_boxes(bundle)
-        shown = self._display_bundle()
-        self._fill_chart(shown)
-        self._fill_picks(shown)
-        self._fill_backtest(bundle)
-        self.model.set_bundle(shown, sort_key=self.model_box.currentData() or "bayes")
-        self._fill_gdb6()
-
+    def _rebuild_weekday_box(self):
+        """Khi chọn một đài: chỉ còn các thứ đài đó quay (HCMC: Thứ 2 và Thứ 7)."""
+        if self.kind == "mega":
+            return
+        avail = self._available_weekdays()
+        prev = self.wd_box.currentData()
+        self.wd_box.blockSignals(True)
+        self.wd_box.clear()
+        for w in avail:
+            self.wd_box.addItem(WEEKDAY_VI[w], w)
+        if prev in avail:
+            self.wd_box.setCurrentIndex(avail.index(prev))
+        elif avail:
+            self.wd_box.setCurrentIndex(0)
+        self.wd_box.blockSignals(False)
+        # thứ có thể đổi: chỉnh lại danh sách đài cho khớp
+        if prev not in avail:
+            self._rebuild_station_box()
 
     def _stations_for_weekday(self, wd: int | None) -> list[str]:
+        if self._sched is not None and wd is not None:
+            return list(self._sched.stations_on(wd))
         if self._gdb6_sample is not None and wd is not None:
-            codes = self._gdb6_sample.stations_on_weekday(wd)
-        elif self._bundle is not None:
-            codes = list(self._bundle.station_models.keys())
-        else:
-            codes = []
-        return sorted(codes, key=lambda c: CODE_TO_NAME.get(c, c))
+            # dự phòng nếu lịch DB chưa tải: mẫu GDB 6 chữ số
+            return sorted(self._gdb6_sample.stations_on_weekday(wd), key=lambda c: CODE_TO_NAME.get(c, c))
+        return []
 
     def _rebuild_station_box(self, prefer=None, default_pool: bool = False):
         if self.kind != "mn" or not hasattr(self, "st_box"):
@@ -382,7 +390,6 @@ class PredictPage(QWidget):
         wd = self.wd_box.currentData()
         prev = self.st_box.currentData() if prefer is None else prefer
         codes = self._stations_for_weekday(wd)
-        self._syncing_station = True
         self.st_box.blockSignals(True)
         self.st_box.clear()
         if wd is not None:
@@ -397,7 +404,82 @@ class PredictPage(QWidget):
         else:
             self.st_box.setCurrentIndex(1 + codes.index(prev))
         self.st_box.blockSignals(False)
-        self._syncing_station = False
+
+    def _selection_label(self) -> str:
+        wd = self.wd_box.currentData()
+        st = self.st_box.currentData() if hasattr(self, "st_box") else None
+        if self.kind == "mega":
+            return WEEKDAY_VI[wd] if wd is not None else "mọi thứ (Tư/Sáu/CN)"
+        if st:
+            name = CODE_TO_NAME.get(st, st)
+            return f"{name} · {WEEKDAY_VI[wd]}" if wd is not None else name
+        if wd is not None:
+            return f"Tất cả đài ngày {WEEKDAY_VI[wd]}"
+        return "mọi thứ, mọi đài"
+
+    def _allowed_stations(self):
+        if self.kind != "mn" or self._sched is None:
+            return None
+        st = self.st_box.currentData() if hasattr(self, "st_box") else None
+        if st:
+            return None
+        wd = self.wd_box.currentData()
+        if wd is None:
+            return None
+        return self._sched.stations_on(wd)
+
+    def _apply_selection(self) -> PredictBundle | None:
+        if self._source is None:
+            return None
+        wd = self.wd_box.currentData()
+        st = self.st_box.currentData() if hasattr(self, "st_box") else None
+        allowed = self._allowed_stations()
+        key = (wd, st, tuple(allowed) if allowed is not None else None)
+        if key not in self._slice_cache:
+            self._slice_cache[key] = bundle_for_slice(
+                self._source,
+                weekday=wd,
+                station=st,
+                allowed_stations=allowed,
+                filter_label=self._selection_label(),
+            )
+        return self._slice_cache[key]
+
+    def _refresh_from_selection(self):
+        shown = self._apply_selection()
+        if shown is None:
+            self._fill_gdb6()
+            return
+        self._bundle = shown
+        self.head.setText(shown.title)
+        total = self._source.n_total if self._source else shown.n_history
+        self.sub.setText(
+            f"{shown.n_history:,} kỳ/lượt trong bộ lọc «{shown.filter_label or self._selection_label()}»".replace(",", ".")
+            + (f" (tổng {total:,} lượt). ".replace(",", ".") if total != shown.n_history else ". ")
+            + "Xác suất và backtest (chu kỳ, theo thứ, theo đài, GDB 6 chữ số) đều dùng cùng bộ lọc Thứ / Đài."
+        )
+        self._fill_chart(shown)
+        self._fill_picks(shown)
+        self._fill_backtest(shown)
+        self.model.set_bundle(shown, sort_key=self.model_box.currentData() or "bayes")
+        self._fill_gdb6()
+
+    def _on_ok(self, result):
+        if isinstance(result, tuple) and len(result) == 3:
+            source, gdb6, sched = result
+        elif isinstance(result, tuple) and len(result) == 2:
+            source, gdb6 = result
+            sched = None
+        else:
+            source, gdb6, sched = result, None, None
+        self.btn_run.setEnabled(True)
+        self._source = source
+        self._gdb6_sample = gdb6
+        self._sched = sched
+        self._slice_cache = {}
+        self._worker = None
+        self._fill_selector_boxes()
+        self._refresh_from_selection()
 
     def _fill_gdb6(self):
         if self.gdb6 is None:
@@ -409,7 +491,16 @@ class PredictPage(QWidget):
         wd = self.wd_box.currentData()
         st = self.st_box.currentData() if hasattr(self, "st_box") else None
         name = CODE_TO_NAME.get(st, st) if st else None
-        self.gdb6.set_view(make_view(sample, weekday=wd, station=st, station_name=name))
+        allowed = self._allowed_stations() if st is None else None
+        self.gdb6.set_view(
+            make_view(
+                sample,
+                weekday=wd,
+                station=st,
+                station_name=name,
+                allowed_stations=allowed,
+            )
+        )
 
     def _fill_chart(self, bundle: PredictBundle):
         key = self.model_box.currentData() or "bayes"
@@ -431,12 +522,15 @@ class PredictPage(QWidget):
         def grp(n: int) -> str:
             return f"{int(n):,}".replace(",", ".")
 
+        filt = bundle.filter_label
         lines = [
             "Walk-forward vs ngẫu nhiên (p nhị thức một phía, H1: tỉ lệ trúng > ngẫu nhiên). "
             "p < 0,05 chỉ là tín hiệu trên mẫu quá khứ, không phải công cụ bắt số. "
             "Đã chạy nhiều mô hình trên cùng dữ liệu; một p nhỏ có thể gặp do kiểm định lặp. "
             "Hiệu ứng (nếu có) cần xem cả độ lệch phần trăm, không chỉ p."
         ]
+        if filt:
+            lines.append(f"Bộ lọc hiện tại (cùng ô Thứ / Đài, gồm chu kỳ · theo thứ · theo đài): {filt}.")
         for r in bundle.backtest:
             if r.opportunities <= 0:
                 lines.append(f"• {r.label}: chưa đủ dữ liệu để kiểm.")
