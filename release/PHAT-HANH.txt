@@ -1,0 +1,46 @@
+Phát hành cập nhật Xác Suất Xổ Số
+(giống Chuyển Ebook / Nâng Ảnh HD: manifest JSON trên Google Drive)
+
+Thư mục Drive: "Xác Suất Xổ Số - Phát hành"
+  https://drive.google.com/drive/folders/1PKsboHHD0pOi1PRJvUjpmpyM0aqn00k6
+
+File manifest (GIỮ NGUYÊN ID khi cập nhật nội dung):
+  latest.json  —  ID 1lOXhJRwbPDvoummz8du1jR7krce-HET7
+  App đã nhúng: DEFAULT_MANIFEST_URL = 'gdrive:1lOXhJRwbPDvoummz8du1jR7krce-HET7'
+
+Cách phát hành bản mới
+----------------------
+1. Tăng VERSION trong xsxs/__init__.py (ví dụ 1.1) và AppVer/AppVerFull
+   trong installer/XSXS.iss + packaging/version_info.txt.
+2. Đẩy lên GitHub (nhánh main). Actions trên windows-latest dựng
+   XacSuatXoSo-Setup-<ver>.exe. Tải artifact về (hoặc tạo git tag v1.1
+   để đính kèm Release — đó là kênh phụ).
+3. Tải bộ cài lên thư mục Drive trên. Chia sẻ "Bất kỳ ai có đường liên kết"
+   (Người xem) → lấy ID file → điền vào trường "url": "gdrive:<ID>".
+4. sha256 = SHA-256 của đúng tệp bộ cài vừa tải lên. Ghi notes bằng tiếng Việt.
+5. Cập nhật NỘI DUNG file latest.json trên Drive
+   (Drive: "Quản lý phiên bản → Tải lên phiên bản mới") để GIỮ NGUYÊN ID
+   manifest. Không tạo file manifest mới (đổi ID thì app cũ không tìm thấy).
+6. Cả hai file (manifest + bộ cài) phải để "Bất kỳ ai có đường liên kết".
+   Connector Google Drive của bot không đặt được quyền này — cần làm tay
+   một lần cho mỗi file bộ cài mới (file manifest đã chia sẻ thì giữ nguyên).
+
+Mẫu latest.json
+---------------
+{
+  "version": "1.1",
+  "url": "gdrive:<ID_BO_CAI>",
+  "sha256": "<64 ky tu hex thuong>",
+  "notes": "Phiên bản 1.1\n• …"
+}
+
+Dữ liệu người dùng
+------------------
+%LOCALAPPDATA%\XSXS\xsxs.db và settings.json không nằm trong thư mục cài
+(%LOCALAPPDATA%\Programs\XSXS). Cập nhật / cài đè không xoá dữ liệu.
+Chỉ khi GỠ cài đặt, bộ cài mới hỏi có xoá dữ liệu hay không (mặc định Không).
+
+Chạy từ mã nguồn
+----------------
+chay.bat vẫn dùng được để mở app khi dev (cần Python). Trình cập nhật phần mềm
+chỉ cài đè được khi chạy bản .exe đã cài.

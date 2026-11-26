@@ -1,0 +1,83 @@
+name: Build Windows installer
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Smoke test from source
+        run: python xsxs.py --selftest
+
+      - name: PyInstaller onedir
+        run: python -m PyInstaller --noconfirm --clean packaging/xsxs.spec
+
+      - name: Smoke test frozen exe
+        shell: pwsh
+        run: |
+          $exe = "dist/XSXS/XSXS.exe"
+          if (-not (Test-Path $exe)) { throw "Missing $exe" }
+          $db = Join-Path $env:RUNNER_TEMP "xsxs-selftest.db"
+          & $exe --selftest --db $db
+          if ($LASTEXITCODE -ne 0) { throw "selftest exit $LASTEXITCODE" }
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress --yes
+
+      - name: Compile installer
+        shell: cmd
+        run: |
+          "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\XSXS.iss
+          if errorlevel 1 exit /b 1
+          dir installer_out
+
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem installer_out/XacSuatXoSo-Setup-*.exe | Select-Object -First 1
+          $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          $line = "{0}  {1}  {2} bytes" -f $h, $f.Name, $f.Length
+          $line | Tee-Object -FilePath installer_out/SHA256.txt
+          Write-Host $line
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XacSuatXoSo-Setup
+          path: |
+            installer_out/XacSuatXoSo-Setup-*.exe
+            installer_out/SHA256.txt
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release (tags only, optional)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            installer_out/XacSuatXoSo-Setup-*.exe
+            installer_out/SHA256.txt
+            release/latest.template.json
+          generate_release_notes: true

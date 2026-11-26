@@ -1,0 +1,38 @@
+Nguồn dữ liệu seed (xsxs-seed.db), kiểm tra 26/11/2026:
+
+- 00001 (20/07/2016) đến 00197 (22/10/2017): ketquadientoan.com
+  (tat-ca-ky-xo-so-mega-6-45.html?datef=20-07-2016&datet=31-12-2017).
+  Số kỳ gán theo ngày tăng dần, khớp trang chi tiết
+  20/07/2016 = #00001 và 25/10/2017 = #00198.
+- 00198 (25/10/2017) trở đi: GitHub vietvudanh/vietlott-data (power645.jsonl).
+- 27/01/2017 (Tết Đinh Dậu, Thứ 6) không có kỳ quay; số kỳ vẫn liên tục.
+
+Đối chiếu chéo, khớp ngày và 6 số:
+- 00198–00227 (30 kỳ): ketquadientoan ↔ GitHub, 0 sai lệch, số kỳ cũng khớp.
+- 00001: ketquadientoan ↔ xsmm.vn ↔ kqxsviet.vn = 02 17 33 37 38 45
+- 00069: ketquadientoan ↔ kqxsviet.vn = 05 12 20 29 34 36
+- 00095: ketquadientoan ↔ kqxsviet.vn = 07 11 16 19 38 39
+- 00197: ketquadientoan ↔ kqxsviet.vn = 08 14 16 17 31 42
+- 00198: ketquadientoan ↔ GitHub ↔ kqxsviet.vn ↔ xsmm.vn = 12 17 23 25 34 38
+
+Không thiếu số kỳ trong 00001–01593. Jackpot (không bắt buộc) lấy từ
+ketquadientoan cho 00001–00227, chưa đối chiếu chéo.
+
+
+Xổ số miền Nam
+--------------
+Lịch sử theo ngày 01/01/2008 → 26/11/2026, nạp từ minhngoc.net.vn
+(dự phòng xskt.com.vn). 6772 ngày có kết quả, 21284 lượt đài, 21 đài.
+133 ngày không quay: 01/04/2020–28/04/2020 (COVID, 28 ngày, mở lại 29/04/2020)
+và 09/07/2021–21/10/2021 (COVID, 105 ngày, kỳ cuối 08/07/2021, mở lại 22/10/2021).
+Không có ngày thiếu/lỗi tải trong khoảng trên. Các mùng 1 Tết được kiểm
+không phải ngày nghỉ (ví dụ 27/01/2017 vẫn có kết quả ở cả hai nguồn).
+
+Đối chiếu minhngoc ↔ xskt (sau chuẩn hóa mã TP.HCM/HOCHIM):
+6767 ngày cả hai đều có kết quả; 6687 khớp toàn bộ đài và số; 80 ngày lệch
+(49 ngày xskt thiếu G.ĐB thời 2008–2009; 8 ngày lệch danh sách đài; 23 ngày lệch số).
+5 ngày chỉ minhngoc có: 28/08/2013, 27/04/2021, 13/11/2026, 18/11/2026, 20/11/2026.
+Chi tiết: data/xsmn-import-report.txt. Seed lấy minhngoc khi cả hai cùng có.
+
+G.ĐB: 5 chữ số ở một số kỳ 2008–2010 (1304 lượt), còn lại 6 chữ số (19980 lượt).
+Mỗi lượt đài đủ 18 giải, độ dài chữ số đúng từng giải (G8=2 … G.ĐB=5 hoặc 6).

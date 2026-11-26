@@ -1,0 +1,123 @@
+BG = "#F6F5F2"
+CARD = "#FFFFFF"
+LINE = "#E4E2DC"
+TEXT = "#1F1F1C"
+MUTED = "#6B6A64"
+ACCENT = "#1F5C4D"
+ACCENT_SOFT = "#E7F1ED"
+WARN_BG = "#F8F1E3"
+WARN_FG = "#5C4A1F"
+BAR = "#2C7A68"
+BAR_HILITE = "#C45C26"
+DANGER = "#8A2F2F"
+
+STYLE = f"""
+QMainWindow, QWidget#root {{
+    background: {BG};
+    color: {TEXT};
+    font-family: 'Noto Sans', 'Noto Sans CJK VN', 'Segoe UI', sans-serif;
+    font-size: 13px;
+}}
+QLabel#title {{ font-size: 20px; font-weight: 700; color: {TEXT}; }}
+QLabel#subtitle {{ color: {MUTED}; font-size: 12px; }}
+QComboBox, QLineEdit, QPlainTextEdit, QTableView, QTableWidget, QSpinBox {{
+    background: {CARD};
+    border: 1px solid {LINE};
+    border-radius: 6px;
+    padding: 4px 8px;
+    color: {TEXT};
+    selection-background-color: {ACCENT_SOFT};
+}}
+QPushButton {{
+    background: {CARD};
+    border: 1px solid {LINE};
+    border-radius: 6px;
+    padding: 6px 12px;
+    color: {TEXT};
+}}
+QPushButton#update {{
+    background: {ACCENT};
+    color: white;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 16px;
+    font-weight: 600;
+}}
+QPushButton#update:disabled {{ background: #8AA89F; }}
+QTabWidget::pane {{ background: {BG}; border: none; top: 8px; }}
+QTabBar::tab {{
+    background: transparent;
+    color: {MUTED};
+    padding: 8px 14px;
+    margin-right: 2px;
+    border-bottom: 2px solid transparent;
+}}
+QTabBar::tab:selected {{
+    color: {ACCENT};
+    font-weight: 600;
+    border-bottom: 2px solid {ACCENT};
+}}
+QHeaderView::section {{
+    background: {BG};
+    color: {MUTED};
+    border: none;
+    padding: 6px;
+    font-weight: 600;
+}}
+QTableView {{
+    gridline-color: {LINE};
+    selection-background-color: {ACCENT_SOFT};
+    selection-color: {TEXT};
+    alternate-background-color: #FBFBF8;
+}}
+QFrame#card {{
+    background: {CARD};
+    border: 1px solid {LINE};
+    border-radius: 10px;
+}}
+QFrame#warn {{
+    background: {WARN_BG};
+    border: 1px solid #E6D7B3;
+    border-radius: 8px;
+}}
+QFrame#warn QLabel {{ color: {WARN_FG}; padding: 8px 12px; }}
+QScrollBar:vertical {{ width: 10px; background: transparent; }}
+QScrollBar::handle:vertical {{ background: #C8C5BC; border-radius: 4px; min-height: 30px; }}
+
+QLabel#link {{ color: {ACCENT}; font-size: 12px; text-decoration: underline; }}
+QMenuBar {{
+    background: {BG};
+    color: {TEXT};
+    border: none;
+    padding: 2px 8px;
+}}
+QMenuBar::item {{ padding: 4px 10px; border-radius: 4px; }}
+QMenuBar::item:selected {{ background: {ACCENT_SOFT}; color: {ACCENT}; }}
+QMenu {{
+    background: {CARD};
+    border: 1px solid {LINE};
+    padding: 4px;
+}}
+QMenu::item {{ padding: 6px 18px; }}
+QMenu::item:selected {{ background: {ACCENT_SOFT}; color: {ACCENT}; }}
+QStatusBar {{
+    background: {BG};
+    color: {MUTED};
+    border-top: 1px solid {LINE};
+    font-size: 12px;
+}}
+QDialog {{
+    background: {BG};
+    color: {TEXT};
+    font-family: 'Noto Sans', 'Noto Sans CJK VN', 'Segoe UI', sans-serif;
+    font-size: 13px;
+}}
+QProgressBar {{
+    border: 1px solid {LINE};
+    border-radius: 4px;
+    background: {CARD};
+    text-align: center;
+    height: 16px;
+}}
+QProgressBar::chunk {{ background: {BAR}; border-radius: 3px; }}
+"""

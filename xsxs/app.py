@@ -1,0 +1,147 @@
+"""Điểm vào ứng dụng Xác Suất Xổ Số."""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+from xsxs import APPNAME, PUBLISHER, VERSION
+from xsxs.db import connect, ensure_user_db
+from xsxs.paths import runtime_db_path
+
+
+def _selftest(db_path: Path) -> int:
+    conn = connect(db_path)
+    try:
+        mega = conn.execute("SELECT COUNT(*) AS n FROM mega645").fetchone()["n"]
+        days = conn.execute("SELECT COUNT(*) AS n FROM xsmn_day").fetchone()["n"]
+        print(f"SELFTEST_OK version={VERSION} db={db_path} mega={mega} xsmn_days={days}")
+        return 0
+    finally:
+        conn.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=f"{APPNAME} — thống kê xổ số (cá nhân, offline)")
+    parser.add_argument("--db", help="Đường dẫn file SQLite (mặc định: thư mục dữ liệu người dùng)")
+    parser.add_argument("--chup", metavar="THU_MUC", help="Chụp ảnh màn hình offscreen rồi thoát")
+    parser.add_argument("--khong-cap-nhat", action="store_true", help="Không tự cập nhật dữ liệu xổ số khi mở")
+    parser.add_argument("--offscreen", action="store_true", help="Ép QT_QPA_PLATFORM=offscreen")
+    parser.add_argument(
+        "--selftest",
+        action="store_true",
+        help="Mở cơ sở dữ liệu, in SELFTEST_OK rồi thoát (mã 0) — dùng khi đóng gói/CI",
+    )
+    args = parser.parse_args(argv)
+
+    if args.offscreen or args.chup:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+    if args.db:
+        os.environ["XSXS_DB"] = args.db
+
+    db_path = ensure_user_db() if not args.db else Path(args.db)
+    conn = connect(db_path)
+    conn.close()
+
+    if args.selftest:
+        return _selftest(db_path)
+
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QTimer
+
+    from xsxs.app_updater import hold_mutex, is_frozen
+    from xsxs.ui.main_window import MainWindow
+    from xsxs.ui.software_update import AboutDialog, UpdateDialog
+
+    app = QApplication(sys.argv)
+    app.setApplicationName(APPNAME)
+    app.setApplicationDisplayName(f"{APPNAME} {VERSION}")
+    app.setApplicationVersion(VERSION)
+    app.setOrganizationName(PUBLISHER)
+    if is_frozen():
+        hold_mutex()
+
+    win = MainWindow(db_path=db_path)
+    win.show()
+    win.sw_upd.report_previous_result()
+
+    if not args.khong_cap_nhat and not args.chup:
+        win.start_update(silent=True)
+
+    if not args.chup:
+        QTimer.singleShot(800, win.sw_upd.maybe_auto_check)
+
+    if args.chup:
+        out = Path(args.chup)
+        out.mkdir(parents=True, exist_ok=True)
+
+        def grab(name: str, widget=None):
+            app.processEvents()
+            target = widget or win
+            pix = target.grab()
+            dest = out / name
+            pix.save(str(dest), "PNG")
+            print(f"wrote {dest} {pix.width()}x{pix.height()}")
+
+        def sequence():
+            win.game.setCurrentIndex(0)
+            win.tabs.setCurrentIndex(1)
+            app.processEvents()
+            grab("01-thong-ke.png")
+            win.tabs.setCurrentIndex(4)
+            app.processEvents()
+            grab("02-du-lieu.png")
+            win.tabs.setCurrentIndex(0)
+            app.processEvents()
+            grab("03-kiem-dinh-khung.png")
+            win.game.setCurrentIndex(1)
+            win.mn_page.setCurrentIndex(1)
+            app.processEvents()
+            grab("04-mn-thong-ke.png")
+            win.mn_page.setCurrentIndex(4)
+            app.processEvents()
+            grab("05-mn-du-lieu.png")
+            from PySide6.QtCore import QDate
+            win.mn_page.date_edit.setDate(QDate(2021, 8, 1))
+            app.processEvents()
+            grab("06-mn-ngay-covid.png")
+
+            # Giao diện cập nhật phần mềm / giới thiệu (show, không exec — tránh treo offscreen)
+            about = AboutDialog(win)
+            about.show()
+            app.processEvents()
+            grab("07-gioi-thieu.png", about)
+            about.close()
+            app.processEvents()
+
+            dummy = {
+                "version": "1.1",
+                "url": "https://example.invalid/XacSuatXoSo-Setup-1.1.exe",
+                "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "notes": (
+                    "Phiên bản 1.1 (ảnh minh hoạ để chụp giao diện)\n"
+                    "• Cập nhật phần mềm qua Google Drive, kiểm SHA-256.\n"
+                    "• Dữ liệu tại %LOCALAPPDATA%\\XSXS được giữ nguyên khi cài bản mới."
+                ),
+            }
+            dlg = UpdateDialog(win, dummy)
+            dlg.show()
+            app.processEvents()
+            grab("08-cap-nhat-phan-mem.png", dlg)
+            dlg.close()
+            app.processEvents()
+            bar = win.menuBar()
+            menu = bar.actions()[0].menu()
+            pt = bar.mapToGlobal(bar.rect().bottomLeft())
+            menu.popup(pt)
+            app.processEvents()
+            grab("09-cua-so-voi-menu.png")
+            menu.close()
+            app.quit()
+
+        QTimer.singleShot(400, sequence)
+        return app.exec()
+
+    return app.exec()

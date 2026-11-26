@@ -1,0 +1,44 @@
+Xác Suất Xổ Số  1.0
+===================
+Thống kê Mega 6/45 và xổ số miền Nam, chạy trên máy, dùng cá nhân.
+Xuất bản: Amli Kasa. Không liên kết với Vietlott hay công ty xổ số nào.
+
+Cài đặt (Windows)
+-----------------
+1. Chạy file XacSuatXoSo-Setup-1.0.exe (không cần quyền Administrator).
+2. Bộ cài chưa ký số: nếu Windows SmartScreen hiện cảnh báo, chọn
+   "Thông tin thêm" rồi "Vẫn chạy".
+3. App được cài vào %LOCALAPPDATA%\Programs\XSXS, có lối tắt Start Menu
+   và (nếu chọn) trên Desktop. Không cần cài Python, không cần chay.bat.
+
+Dữ liệu
+-------
+Lịch sử được sao chép lần đầu từ bộ seed đi kèm, rồi lưu tại
+%LOCALAPPDATA%\XSXS\xsxs.db. Cài bản mới hoặc bấm cập nhật phần mềm
+không xoá file này.
+
+Cập nhật dữ liệu xổ số
+----------------------
+Bấm "Cập nhật dữ liệu" (hoặc mở app: chạy nền, không treo cửa sổ).
+Mega: thử vietlott.vn, rồi GitHub, rồi ketquadientoan.com — chỉ thêm kỳ mới.
+Miền Nam: minhngoc.net.vn, rồi xskt.com.vn, từ ngày mới nhất đến hôm nay
+(sau 16:45 giờ Việt Nam mới tính ngày hôm nay). Mất mạng thì vẫn xem dữ liệu cũ.
+
+Nhập tay khi nguồn lỗi: tab Dữ liệu. Mega: mỗi dòng "số kỳ, ngày, 6 số".
+Miền Nam: dòng đầu "ngày, tên đài", các dòng G8: … đến GDB: …
+
+Cập nhật phần mềm
+-----------------
+Menu Ứng dụng → Kiểm tra cập nhật (hoặc "Cập nhật từ file…" nếu đã tải
+bộ cài về máy). App tự kiểm tra khi mở, tối đa 1 lần/ngày; tắt được trong
+Ứng dụng → Cài đặt cập nhật…. Dữ liệu xổ số được giữ nguyên.
+
+Phím / mẹo
+----------
+Chọn trò Mega 6/45 hoặc Miền Nam ở góc phải. Các tab Kiểm định / Mô hình /
+Backtest sẽ có ở bước sau. "Phiên bản 1.0 · Giới thiệu" mở hộp thoại thông tin.
+
+Chạy từ mã nguồn (chỉ khi dev)
+------------------------------
+Máy cần Python 3.12. Dùng chay.bat hoặc: pip install -r requirements.txt
+rồi python xsxs.py. Trình cập nhật phần mềm chỉ cài đè được khi chạy bản .exe.
