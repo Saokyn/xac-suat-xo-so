@@ -41,8 +41,11 @@ jobs:
           $exe = "dist/XSXS/XSXS.exe"
           if (-not (Test-Path $exe)) { throw "Missing $exe" }
           $db = Join-Path $env:RUNNER_TEMP "xsxs-selftest.db"
-          & $exe --selftest --db $db
-          if ($LASTEXITCODE -ne 0) { throw "selftest exit $LASTEXITCODE" }
+          # Bản windowed (không có console) đôi khi không gán LASTEXITCODE trong pwsh;
+          # --selftest vẫn in SELFTEST_OK ra stdout — dùng đó làm tiêu chí.
+          $output = & $exe --selftest --db $db 2>&1 | Out-String
+          Write-Host $output
+          if ($output -notmatch "SELFTEST_OK") { throw "selftest failed: $output" }
 
       - name: Install Inno Setup
         run: choco install innosetup --no-progress --yes
