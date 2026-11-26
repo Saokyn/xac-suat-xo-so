@@ -20,3 +20,5 @@ data/kqd_2016_2017.json
 data/xsmn-import-report.txt
 *.db-shm
 *.db-wal
+screenshots-v1.1/
+screenshots-*/

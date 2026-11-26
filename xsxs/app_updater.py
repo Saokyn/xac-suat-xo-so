@@ -5,10 +5,14 @@ Manifest JSON trên Google Drive:
     {"version": "1.0", "url": "gdrive:<ID>" hoặc https://…/XacSuatXoSo-Setup-x.y.exe
      (hoặc .zip chứa bộ cài), "sha256": "<64 hex>", "notes": "Nội dung thay đổi…"}
 
-Quy trình: tải manifest → so sánh phiên bản → tải tệp mới vào thư mục tạm → kiểm SHA-256
-→ (zip thì giải nén bộ cài) → chạy tệp .bat phụ: chờ ứng dụng thoát, chạy bộ cài Inno Setup
-im lặng (/VERYSILENT, cài đè vào %LOCALAPPDATA%\\Programs\\XSXS, giữ dữ liệu người dùng),
-bộ cài tự mở lại (/RELAUNCH), .bat tự xoá.
+Từ 1.1, manifest có thể thêm runtime_version và patch:{url, sha256, min_runtime}.
+Nếu runtime đã cài khớp min_runtime thì tải gói vá nhỏ (app/xsxs.zip), kiểm SHA-256,
+đổi file nguyên tử (giữ bản sao .bak, hoàn tác nếu lỗi) rồi mở lại app. Nếu không khớp,
+tải bộ cài đầy đủ như cũ. Tệp lớn nên dùng URL GitHub Release (Drive có thể trả HTML quét virus).
+
+Quy trình: tải manifest → so sánh phiên bản → chọn vá nhỏ hoặc bộ cài → tải vào thư mục tạm
+→ kiểm SHA-256 → .bat phụ chờ app thoát → (vá: đổi app/xsxs.zip; đầy đủ: Inno /VERYSILENT
+/RELAUNCH vào %LOCALAPPDATA%\\Programs\\XSXS, giữ dữ liệu người dùng) → mở lại, .bat tự xoá.
 
 Chỉ cài được khi chạy từ bản đã đóng gói (.exe). Khi chạy từ mã nguồn, chỉ kiểm tra và báo, không thay tệp.
 """
@@ -156,6 +160,35 @@ def parse_version(v):
 def is_newer(remote, local=VERSION):
     return parse_version(remote) > parse_version(local)
 
+
+def _parse_patch(p, base=None):
+    """Trường tuỳ chọn patch:{url, sha256, min_runtime, size}. Thiếu hoặc rỗng → None."""
+    if not p:
+        return None
+    if not isinstance(p, dict):
+        raise UpdateError('Trường patch phải là một đối tượng JSON.')
+    url = str(p.get('url') or '').strip()
+    sha = str(p.get('sha256') or '').strip().lower()
+    if not url and not sha:
+        return None
+    if not url or not sha:
+        raise UpdateError('Trường patch cần đủ "url" và "sha256".')
+    if not re.fullmatch(r'[0-9a-f]{64}', sha):
+        raise UpdateError('patch.sha256 phải gồm đúng 64 ký tự hex.')
+    if gdrive_id(url):
+        url = direct_url(url)
+    elif base:
+        url = urllib.parse.urljoin(base, url)
+    if not url.lower().startswith(('http://', 'https://')):
+        raise UpdateError('patch.url phải là địa chỉ http(s).')
+    min_rt = str(p.get('min_runtime') or '').strip() or None
+    size = p.get('size') if p.get('size') is not None else p.get('bytes')
+    try:
+        size = int(size) if size is not None else None
+    except (TypeError, ValueError):
+        size = None
+    return dict(url=url, sha256=sha, min_runtime=min_rt, size=size)
+
 def validate_manifest(d, base=None):
     if not isinstance(d, dict): raise UpdateError('Manifest phải là một đối tượng JSON.')
     for k in ('version', 'url', 'sha256'):
@@ -169,7 +202,10 @@ def validate_manifest(d, base=None):
     if not url.lower().startswith(('http://', 'https://')): raise UpdateError('Trường url phải là địa chỉ http(s).')
     notes = d.get('notes') or ''
     if isinstance(notes, list): notes = '\n'.join('• %s' % x for x in notes)
-    return dict(version=str(d['version']).strip(), url=url, sha256=sha, notes=str(notes).strip())
+    patch = _parse_patch(d.get('patch'), base=base)
+    rt = str(d.get('runtime_version') or '').strip() or None
+    return dict(version=str(d['version']).strip(), url=url, sha256=sha, notes=str(notes).strip(),
+                runtime_version=rt, patch=patch)
 
 def _fetch_one_manifest(url, timeout):
     url = direct_url(url)
@@ -257,18 +293,6 @@ def extract_setup(path, outdir=None):
     if not _is_exe(dst): raise UpdateError('Tệp giải nén ra không phải chương trình Windows (.exe).')
     if os.path.getsize(dst) < 1_000_000: raise UpdateError('Bộ cài quá nhỏ (%d byte) – có vẻ không phải Xác Suất Xổ Số.' % os.path.getsize(dst))
     return dst
-
-def download_update(m, progress=None, cancel=None):
-    d = work_dir()
-    name = os.path.basename(urllib.parse.urlsplit(m['url']).path) or 'update.bin'
-    if not name.lower().endswith(('.exe', '.zip')): name += '.bin'
-    p = download(m['url'], os.path.join(d, 'dl_' + name), progress, cancel)
-    got = sha256_file(p)
-    if got != m['sha256']:
-        _rm(p); raise UpdateError('Mã SHA-256 không khớp – đã huỷ cập nhật (tệp có thể bị hỏng hoặc bị thay đổi).\nMong đợi: %s\nNhận được: %s' % (m['sha256'], got))
-    exe = extract_setup(p, d)
-    if p != exe: _rm(p)
-    return exe
 
 APP_ID = '{C1E5E179-F794-475E-A82D-F56C4F32BA2D}'   # AppId bộ cài Inno Setup (installer/XSXS.iss)
 UNINST_KEY = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\%s_is1' % APP_ID
@@ -359,3 +383,263 @@ def take_result():
     except Exception: pass
     if st or exp: _rm(status_file()); _rm(pending_file())
     return st, exp
+
+
+def format_bytes(n):
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return "?"
+    if n < 1024:
+        return "%d byte" % n
+    if n < 1024 * 1024:
+        return ("%0.1f KB" % (n / 1024.0)).replace(".", ",")
+    return ("%0.1f MB" % (n / (1024.0 * 1024.0))).replace(".", ",")
+
+
+def can_use_patch(m, installed_runtime=None):
+    """True khi runtime đã cài khớp (hoặc mới hơn) min_runtime của gói vá."""
+    patch = m.get("patch") if isinstance(m, dict) else None
+    if not patch or not patch.get("url") or not patch.get("sha256"):
+        return False
+    if installed_runtime is None:
+        try:
+            from xsxs.paths import read_runtime_version
+            installed_runtime = read_runtime_version()
+        except Exception:
+            return False
+    min_rt = patch.get("min_runtime") or m.get("runtime_version")
+    if not installed_runtime or not min_rt:
+        return False
+    try:
+        return parse_version(installed_runtime) >= parse_version(min_rt)
+    except UpdateError:
+        return False
+
+
+def choose_update_plan(m, installed_runtime=None):
+    """Chọn vá nhỏ hoặc bộ cài đầy đủ. 1.0 client không gọi hàm này — chúng chỉ dùng url/sha256."""
+    if can_use_patch(m, installed_runtime):
+        ptc = m["patch"]
+        return dict(
+            mode="patch",
+            url=ptc["url"],
+            sha256=ptc["sha256"],
+            size=ptc.get("size"),
+            version=m["version"],
+            notes=m.get("notes") or "",
+            manifest=m,
+        )
+    return dict(
+        mode="installer",
+        url=m["url"],
+        sha256=m["sha256"],
+        size=None,
+        version=m["version"],
+        notes=m.get("notes") or "",
+        manifest=m,
+    )
+
+
+def _safe_members(zf):
+    names = []
+    for info in zf.infolist():
+        name = info.filename.replace("\\", "/")
+        if name.endswith("/"):
+            continue
+        if name.startswith("/") or ".." in name.split("/"):
+            raise UpdateError("Gói vá chứa đường dẫn không hợp lệ: %s" % info.filename)
+        names.append(info)
+    return names
+
+
+def extract_app_zip(path, outdir=None):
+    """Lấy app/xsxs.zip (hoặc xsxs.zip) từ gói vá. Trả về đường dẫn file tạm."""
+    outdir = outdir or work_dir()
+    os.makedirs(outdir, exist_ok=True)
+    dst = os.path.join(outdir, "xsxs.zip.new")
+    if not zipfile.is_zipfile(path):
+        # có thể chính path đã là xsxs.zip (không bọc)
+        with open(path, "rb") as f:
+            head = f.read(4)
+        if head[:2] == b"PK":
+            shutil.copyfile(path, dst)
+            return dst
+        raise UpdateError("Gói vá không phải tệp zip hợp lệ.")
+    with zipfile.ZipFile(path) as z:
+        names = [i.filename.replace("\\", "/") for i in _safe_members(z)]
+        cand = [n for n in names if n.lower().endswith("app/xsxs.zip") or n.lower() == "xsxs.zip" or n.lower().endswith("/xsxs.zip")]
+        # cũng chấp nhận zip chính là gói xsxs (có xsxs/__init__.py)
+        if not cand:
+            if any(n.startswith("xsxs/") and n.endswith(".py") for n in names):
+                shutil.copyfile(path, dst)
+                return dst
+            raise UpdateError("Gói vá không chứa app/xsxs.zip.")
+        pick = sorted(cand, key=lambda n: (0 if n.lower().endswith("app/xsxs.zip") else 1, len(n)))[0]
+        with z.open(pick) as s, open(dst, "wb") as out:
+            shutil.copyfileobj(s, out)
+    if not zipfile.is_zipfile(dst):
+        _rm(dst)
+        raise UpdateError("app/xsxs.zip trong gói vá không phải zip hợp lệ.")
+    # không đóng gói ảnh chụp / nghiên cứu
+    with zipfile.ZipFile(dst) as z:
+        for n in z.namelist():
+            low = n.lower()
+            if "screenshot" in low or "/research" in low or low.startswith("research"):
+                raise UpdateError("Gói vá chứa tệp không thuộc ứng dụng (%s)." % n)
+    return dst
+
+
+def is_patch_package(path):
+    if not zipfile.is_zipfile(path):
+        return False
+    with zipfile.ZipFile(path) as z:
+        names = [n.replace("\\", "/").lower() for n in z.namelist()]
+    if any(n.endswith("app/xsxs.zip") or n == "xsxs.zip" or n.endswith("/xsxs.zip") for n in names):
+        return True
+    if any(n.startswith("xsxs/") and n.endswith(".py") for n in names) and not any(n.endswith(".exe") for n in names):
+        return True
+    return False
+
+
+def apply_patch(new_app_zip, dest_root=None):
+    """Đổi app/xsxs.zip nguyên tử. Giữ bản .bak; hoàn tác nếu lỗi. Chạy được cả trên Linux (mô phỏng)."""
+    dest_root = dest_root or APP_ROOT
+    appdir = os.path.join(dest_root, "app")
+    os.makedirs(appdir, exist_ok=True)
+    dest = os.path.join(appdir, "xsxs.zip")
+    bak = os.path.join(appdir, "xsxs.zip.bak")
+    tmp = dest + ".new"
+    if not zipfile.is_zipfile(new_app_zip):
+        raise UpdateError("Tệp vá không phải zip hợp lệ.")
+    shutil.copyfile(new_app_zip, tmp)
+    had = os.path.exists(dest)
+    try:
+        if had:
+            shutil.copyfile(dest, bak)
+        os.replace(tmp, dest)
+    except Exception:
+        try:
+            if os.path.exists(bak) and had:
+                shutil.copyfile(bak, dest)
+        except OSError:
+            pass
+        _rm(tmp)
+        raise
+    return dest
+
+
+def rollback_patch(dest_root=None):
+    dest_root = dest_root or APP_ROOT
+    dest = os.path.join(dest_root, "app", "xsxs.zip")
+    bak = os.path.join(dest_root, "app", "xsxs.zip.bak")
+    if not os.path.exists(bak):
+        raise UpdateError("Không có bản sao lưu để hoàn tác.")
+    shutil.copyfile(bak, dest)
+    return dest
+
+
+def download_plan(plan, progress=None, cancel=None):
+    """Tải theo kế hoạch (vá hoặc bộ cài), kiểm SHA-256. Trả về dict(mode, path)."""
+    d = work_dir()
+    name = os.path.basename(urllib.parse.urlsplit(plan["url"]).path) or "update.bin"
+    if not name.lower().endswith((".exe", ".zip")):
+        name += ".bin"
+    pth = download(plan["url"], os.path.join(d, "dl_" + name), progress, cancel)
+    got = sha256_file(pth)
+    if got != plan["sha256"]:
+        _rm(pth)
+        raise UpdateError("Mã SHA-256 không khớp – đã huỷ cập nhật (tệp có thể bị hỏng hoặc bị thay đổi).\nMong đợi: %s\nNhận được: %s" % (plan["sha256"], got))
+    if plan["mode"] == "patch":
+        appzip = extract_app_zip(pth, d)
+        if appzip != pth:
+            _rm(pth)
+        return dict(mode="patch", path=appzip)
+    exe = extract_setup(pth, d)
+    if pth != exe:
+        _rm(pth)
+    return dict(mode="installer", path=exe)
+
+
+# Giữ download_update(m) cho tương thích: luôn theo kế hoạch đã chọn.
+def download_update(m, progress=None, cancel=None, installed_runtime=None):
+    plan = choose_update_plan(m, installed_runtime=installed_runtime) if "mode" not in m else m
+    # nếu gọi với manifest thô
+    if "mode" not in m:
+        result = download_plan(plan, progress, cancel)
+        if result["mode"] == "installer":
+            return result["path"]
+        return result["path"]
+    result = download_plan(m, progress, cancel)
+    return result["path"]
+
+
+BAT_PATCH = r"""@echo off
+setlocal EnableExtensions
+rem XSXS - ap dung goi va nho: cho ung dung thoat, doi xsxs.zip, mo lai.
+set /a N=0
+:wait
+set /a N+=1
+ping -n 2 127.0.0.1 >nul
+set BUSY=0
+for %%P in (%XSXS_PIDS%) do (
+  tasklist /FI "PID eq %%P" 2>nul | find " %%P " >nul && set BUSY=1
+)
+if "%BUSY%"=="1" if %N% LSS 60 goto wait
+if not exist "%XSXS_APPDIR%" mkdir "%XSXS_APPDIR%"
+if exist "%XSXS_DEST%" copy /y "%XSXS_DEST%" "%XSXS_BAK%" >nul
+copy /y "%XSXS_NEW%" "%XSXS_DEST%" >nul
+if errorlevel 1 (
+  if exist "%XSXS_BAK%" copy /y "%XSXS_BAK%" "%XSXS_DEST%" >nul
+  echo FAIL %errorlevel%>"%XSXS_STATUS%"
+) else (
+  echo OK>"%XSXS_STATUS%"
+)
+if "%XSXS_RELAUNCH%"=="1" start "" "%XSXS_EXE%"
+(goto) 2>nul & del /f /q "%~f0"
+"""
+
+
+def launch_patch(new_app_zip, restart=True, expect_version=""):
+    """Ghi .bat phụ đổi xsxs.zip sau khi app thoát, rồi mở lại. Gọi xong phải thoát app."""
+    if not is_frozen():
+        raise UpdateError("Chỉ cập nhật được khi chạy từ tệp XSXS.exe (bản đã cài). Đang chạy từ mã nguồn.")
+    if sys.platform != "win32":
+        # Linux / mô phỏng: áp dụng ngay
+        apply_patch(new_app_zip, APP_ROOT)
+        return "applied-now"
+    d = work_dir()
+    # copy nguồn vào thư mục tạm bền (không xoá cùng process)
+    stored = os.path.join(d, "pending_xsxs.zip")
+    shutil.copyfile(new_app_zip, stored)
+    bat = os.path.join(d, "xsxs_patch_%d.bat" % os.getpid())
+    with open(bat, "w", encoding="ascii", newline="\r\n") as f:
+        f.write(BAT_PATCH)
+    _rm(status_file())
+    with open(pending_file(), "w", encoding="utf-8") as f:
+        json.dump({"version": expect_version, "from": VERSION, "time": time.time(), "mode": "patch"}, f)
+    appdir = os.path.join(APP_ROOT, "app")
+    dest = os.path.join(appdir, "xsxs.zip")
+    bak = os.path.join(appdir, "xsxs.zip.bak")
+    pids = [os.getpid()]
+    try:
+        pp = os.getppid()
+        if pp and pp != os.getpid():
+            pids.append(pp)
+    except Exception:
+        pass
+    env = dict(os.environ,
+               XSXS_NEW=stored,
+               XSXS_DEST=dest,
+               XSXS_BAK=bak,
+               XSXS_APPDIR=appdir,
+               XSXS_EXE=current_exe() or os.path.join(APP_ROOT, "XSXS.exe"),
+               XSXS_PIDS=" ".join(map(str, pids)),
+               XSXS_STATUS=status_file(),
+               XSXS_RELAUNCH="1" if restart else "0")
+    for k in [k for k in env if k.upper().startswith(("_MEI", "_PYI")) or k.upper() in ("TCL_LIBRARY", "TK_LIBRARY", "SSL_CERT_FILE")]:
+        env.pop(k, None)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    subprocess.Popen(["cmd.exe", "/c", bat], env=env, creationflags=0x08000000 | 0x00000200, close_fds=True, cwd=d)
+    net.logger().info("Cập nhật vá: chạy %s (new=%s, dest=%s)", bat, stored, dest)
+    return bat

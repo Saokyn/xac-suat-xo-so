@@ -31,7 +31,8 @@ from xsxs.ui.chart import FrequencyChart
 from xsxs.ui.mien_nam import MienNamPage
 from xsxs.ui.software_update import SoftwareUpdateController
 from xsxs.ui.styles import STYLE
-from xsxs.updater import update_all
+from xsxs.ui.predict import PredictPage
+from xsxs.updater import update_all, update_to_today
 from xsxs.validate import ValidationError, date_iso_to_vn, parse_manual_lines
 
 
@@ -112,6 +113,30 @@ class UpdateWorker(QThread):
             self.failed.emit(str(e))
 
 
+class UpdateTodayWorker(QThread):
+    finished_ok = Signal(dict)
+    failed = Signal(str)
+    progress = Signal(int, int, str)
+
+    def __init__(self, db_path: str):
+        super().__init__()
+        self.db_path = db_path
+
+    def run(self):
+        try:
+            conn = connect(self.db_path)
+            try:
+                def prog(done, total, msg):
+                    self.progress.emit(int(done or 0), int(total or 0), str(msg or ""))
+
+                result = update_to_today(conn, progress=prog)
+            finally:
+                conn.close()
+            self.finished_ok.emit(result)
+        except Exception as e:
+            self.failed.emit(str(e))
+
+
 class MainWindow(QMainWindow):
     def __init__(self, db_path=None):
         super().__init__()
@@ -141,11 +166,8 @@ class MainWindow(QMainWindow):
             "Sẽ có ở bước sau.",
         ), "Kiểm định ngẫu nhiên")
         self.tabs.addTab(self._tab_stats(), "Thống kê mẫu hình")
-        self.tabs.addTab(self._tab_placeholder(
-            "Mô hình dự đoán",
-            "Markov, trọng số gần đây, Bayes.",
-            "Sẽ có ở bước sau. Mọi mô hình chỉ để so với chọn ngẫu nhiên, không phải công cụ ‘bắt số’.",
-        ), "Mô hình dự đoán")
+        self.predict_page = PredictPage(self.db_path, kind="mega", parent=self)
+        self.tabs.addTab(self.predict_page, "Mô hình dự đoán")
         self.tabs.addTab(self._tab_placeholder(
             "Backtest",
             "Walk-forward so với chọn ngẫu nhiên, kèm kiểm định ý nghĩa.",
@@ -153,6 +175,7 @@ class MainWindow(QMainWindow):
         ), "Backtest")
         self.tabs.addTab(self._tab_data(), "Dữ liệu")
         self.tabs.setCurrentIndex(1)
+        self.tabs.currentChanged.connect(self._on_mega_tab)
 
         self.mn_page = MienNamPage(self.db_path, self)
         self.stack.addWidget(self.tabs)
@@ -194,11 +217,15 @@ class MainWindow(QMainWindow):
         self.game.setFixedHeight(34)
         self.game.currentIndexChanged.connect(self._on_game)
         self.btn_update = QPushButton("Cập nhật dữ liệu")
-        self.btn_update.setObjectName("update")
         self.btn_update.setFixedHeight(34)
         self.btn_update.clicked.connect(self.start_update)
+        self.btn_update_today = QPushButton("Cập nhật dữ liệu đến hôm nay")
+        self.btn_update_today.setObjectName("update")
+        self.btn_update_today.setFixedHeight(34)
+        self.btn_update_today.clicked.connect(self.start_update_today)
         controls.addWidget(self.game)
         controls.addWidget(self.btn_update)
+        controls.addWidget(self.btn_update_today)
         right.addLayout(controls)
         self.status = QLabel("Đang tải dữ liệu…")
         self.status.setObjectName("subtitle")
@@ -406,6 +433,8 @@ class MainWindow(QMainWindow):
             return
         self.btn_update.setEnabled(False)
         self.btn_update.setText("Đang cập nhật…")
+        if hasattr(self, "btn_update_today"):
+            self.btn_update_today.setEnabled(False)
         if not silent:
             self.status.setText("Đang cập nhật dữ liệu (chạy nền)…")
         self._silent_update = bool(silent)
@@ -417,6 +446,8 @@ class MainWindow(QMainWindow):
     def _on_update_ok(self, result: dict):
         self.btn_update.setEnabled(True)
         self.btn_update.setText("Cập nhật dữ liệu")
+        if hasattr(self, "btn_update_today"):
+            self.btn_update_today.setEnabled(True)
         self.reload()
         # ghép thông báo vào status
         msg = result.get("message") or "Đã xong."
@@ -429,11 +460,63 @@ class MainWindow(QMainWindow):
     def _on_update_fail(self, err: str):
         self.btn_update.setEnabled(True)
         self.btn_update.setText("Cập nhật dữ liệu")
+        if hasattr(self, "btn_update_today"):
+            self.btn_update_today.setEnabled(True)
         self.reload()
         msg = f"Cập nhật gặp lỗi, vẫn dùng dữ liệu cũ. {err}"
         self.status.setText(self.status.text() + "   ·   " + msg)
         if not getattr(self, "_silent_update", False):
             QMessageBox.warning(self, "Cập nhật dữ liệu", msg)
+        self._worker = None
+
+
+    def _set_update_buttons(self, enabled: bool, today_text=None, upd_text=None):
+        self.btn_update.setEnabled(enabled)
+        self.btn_update_today.setEnabled(enabled)
+        if upd_text is not None:
+            self.btn_update.setText(upd_text)
+        if today_text is not None:
+            self.btn_update_today.setText(today_text)
+
+    def _on_mega_tab(self, idx: int):
+        if idx == 2 and hasattr(self, "predict_page"):
+            self.predict_page.ensure_computed()
+
+    def start_update_today(self):
+        if self._worker and self._worker.isRunning():
+            return
+        self._set_update_buttons(False, today_text="Đang kiểm tra…", upd_text="Cập nhật dữ liệu")
+        self.status.setText("Đang kiểm tra dữ liệu còn thiếu đến hôm nay…")
+        self._silent_update = False
+        self._today_mode = True
+        self._worker = UpdateTodayWorker(self.db_path)
+        self._worker.progress.connect(self._on_today_progress)
+        self._worker.finished_ok.connect(self._on_today_ok)
+        self._worker.failed.connect(self._on_today_fail)
+        self._worker.start()
+
+    def _on_today_progress(self, done, total, msg):
+        if total:
+            self.status.setText(f"{msg}  ({done}/{total})")
+        else:
+            self.status.setText(msg or "Đang cập nhật…")
+
+    def _on_today_ok(self, result: dict):
+        self._set_update_buttons(True, today_text="Cập nhật dữ liệu đến hôm nay")
+        self.reload()
+        if hasattr(self, "predict_page"):
+            self.predict_page._bundle = None
+        msg = result.get("message") or "Đã xong."
+        self.status.setText(msg)
+        QMessageBox.information(self, "Cập nhật dữ liệu đến hôm nay", msg)
+        self._worker = None
+
+    def _on_today_fail(self, err: str):
+        self._set_update_buttons(True, today_text="Cập nhật dữ liệu đến hôm nay")
+        self.reload()
+        msg = f"Không hoàn tất cập nhật đến hôm nay. {err}"
+        self.status.setText(msg)
+        QMessageBox.warning(self, "Cập nhật dữ liệu đến hôm nay", msg)
         self._worker = None
 
     def add_manual(self):

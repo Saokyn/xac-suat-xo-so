@@ -35,6 +35,7 @@ from xsxs.db import (
     xsmn_summary,
 )
 from xsxs.ui.chart import FrequencyChart
+from xsxs.ui.predict import PredictPage
 from xsxs.validate import ValidationError, date_iso_to_vn, parse_date
 from xsxs.xsmn_parse import PRIZE_ORDER, validate_station_prizes
 from xsxs.xsmn_stations import canon_station
@@ -119,10 +120,16 @@ class MienNamPage(QTabWidget):
         self._station = None
         self.addTab(self._tab_placeholder("Kiểm định ngẫu nhiên"), "Kiểm định ngẫu nhiên")
         self.addTab(self._tab_stats(), "Thống kê mẫu hình")
-        self.addTab(self._tab_placeholder("Mô hình dự đoán"), "Mô hình dự đoán")
+        self.predict_page = PredictPage(self.db_path, kind="mn", parent=self)
+        self.addTab(self.predict_page, "Mô hình dự đoán")
+        self.currentChanged.connect(self._on_tab)
         self.addTab(self._tab_placeholder("Backtest"), "Backtest")
         self.addTab(self._tab_data(), "Dữ liệu")
         self.setCurrentIndex(1)
+
+    def _on_tab(self, idx: int):
+        if idx == 2 and hasattr(self, "predict_page"):
+            self.predict_page.ensure_computed()
 
     def _conn(self):
         return connect(self.db_path)

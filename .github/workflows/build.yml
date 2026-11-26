@@ -3,7 +3,6 @@ name: Build Windows installer
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -29,11 +28,28 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
 
+      - name: Unit tests (gaps, patch apply)
+        run: python -m unittest discover -s tests -v
+
       - name: Smoke test from source
         run: python xsxs.py --selftest
 
-      - name: PyInstaller onedir
+      - name: PyInstaller onedir (runtime only)
         run: python -m PyInstaller --noconfirm --clean packaging/xsxs.spec
+
+      - name: Place app zip and runtime_version (not inside _internal)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/XSXS/app | Out-Null
+          python packaging/make_app_zip.py --out dist/XSXS/app/xsxs.zip
+          Set-Content -Path dist/XSXS/runtime_version.txt -Value "1.1" -Encoding ascii -NoNewline
+          if (-not (Test-Path dist/XSXS/app/xsxs.zip)) { throw "missing app/xsxs.zip" }
+          # bảo đảm không đóng gói ảnh chụp / nghiên cứu
+          $bad = Get-ChildItem -Recurse dist/XSXS -File | Where-Object {
+            $_.Name -match 'screenshot' -or $_.DirectoryName -match 'screenshot|research|mockups'
+          }
+          if ($bad) { throw ("Forbidden files in dist: " + ($bad.FullName -join ', ')) }
+          Write-Host "app zip bytes:" (Get-Item dist/XSXS/app/xsxs.zip).Length
 
       - name: Smoke test frozen exe
         shell: pwsh
@@ -41,8 +57,6 @@ jobs:
           $exe = "dist/XSXS/XSXS.exe"
           if (-not (Test-Path $exe)) { throw "Missing $exe" }
           $db = Join-Path $env:RUNNER_TEMP "xsxs-selftest.db"
-          # Bản windowed (không có console) đôi khi không gán LASTEXITCODE trong pwsh;
-          # --selftest vẫn in SELFTEST_OK ra stdout — dùng đó làm tiêu chí.
           $output = & $exe --selftest --db $db 2>&1 | Out-String
           Write-Host $output
           if ($output -notmatch "SELFTEST_OK") { throw "selftest failed: $output" }
@@ -57,30 +71,28 @@ jobs:
           if errorlevel 1 exit /b 1
           dir installer_out
 
-      - name: Checksum
+      - name: Build patch zip and checksums
         shell: pwsh
         run: |
-          $f = Get-ChildItem installer_out/XacSuatXoSo-Setup-*.exe | Select-Object -First 1
-          $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
-          $line = "{0}  {1}  {2} bytes" -f $h, $f.Name, $f.Length
-          $line | Tee-Object -FilePath installer_out/SHA256.txt
-          Write-Host $line
+          New-Item -ItemType Directory -Force -Path installer_out | Out-Null
+          python packaging/make_patch_zip.py --app-zip dist/XSXS/app/xsxs.zip --out installer_out/XacSuatXoSo-Patch-1.1.zip
+          $lines = @()
+          Get-ChildItem installer_out/XacSuatXoSo-Setup-*.exe, installer_out/XacSuatXoSo-Patch-*.zip | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            $line = "{0}  {1}  {2} bytes" -f $h, $_.Name, $_.Length
+            $lines += $line
+            Write-Host $line
+          }
+          $lines | Set-Content -Path installer_out/SHA256.txt -Encoding ascii
+          if (-not (Test-Path installer_out/XacSuatXoSo-Setup-1.1.exe)) { throw "missing installer" }
+          if (-not (Test-Path installer_out/XacSuatXoSo-Patch-1.1.zip)) { throw "missing patch" }
 
-      - name: Upload installer artifact
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: XacSuatXoSo-Setup
+          name: XacSuatXoSo-1.1
           path: |
             installer_out/XacSuatXoSo-Setup-*.exe
+            installer_out/XacSuatXoSo-Patch-*.zip
             installer_out/SHA256.txt
           if-no-files-found: error
-
-      - name: Attach to GitHub Release (tags only, optional)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            installer_out/XacSuatXoSo-Setup-*.exe
-            installer_out/SHA256.txt
-            release/latest.template.json
-          generate_release_notes: true

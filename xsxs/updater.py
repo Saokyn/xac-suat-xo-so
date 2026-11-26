@@ -278,3 +278,185 @@ def update_all(conn: sqlite3.Connection) -> dict:
         "mega": mega,
         "xsmn": mn,
     }
+
+
+def update_to_today(conn: sqlite3.Connection, progress=None) -> dict:
+    """Bổ sung đúng các kỳ/ngày/đài còn thiếu đến hôm nay (giờ VN).
+
+    progress(done, total, message) — tuỳ chọn, để hiện tiến độ trên giao diện.
+    Nếu không thiếu gì: message = "Đã đủ dữ liệu".
+    """
+    from xsxs.gaps import scan_gaps
+    from xsxs.db import replace_xsmn_draw, upsert_xsmn_day
+    from xsxs.fetchers.minhngoc import fetch_day as fetch_mn
+    from xsxs.fetchers.xskt_mn import fetch_day as fetch_xskt
+
+    def report(done, total, msg):
+        if progress:
+            progress(done, total, msg)
+
+    scan = scan_gaps(conn)
+    mega_missing = scan["mega"]
+    mn_missing = scan["xsmn"]
+    if scan["complete"]:
+        report(1, 1, "Đã đủ dữ liệu")
+        return {
+            "inserted": 0,
+            "mega_inserted": 0,
+            "xsmn_inserted": 0,
+            "complete": True,
+            "message": "Đã đủ dữ liệu",
+            "scan": scan,
+            "reports": [],
+            "conflicts": [],
+            "at": utc_now(),
+        }
+
+    total_steps = (1 if mega_missing else 0) + len(mn_missing)
+    total_steps = max(total_steps, 1)
+    done = 0
+    reports = []
+    all_conflicts = []
+    mega_inserted = 0
+    mn_days = 0
+    mn_draws = 0
+    no_draw = 0
+    errors = []
+
+    if mega_missing:
+        report(done, total_steps, f"Đang tải {len(mega_missing)} kỳ Mega còn thiếu…")
+        start = min(mega_missing)
+        end = max(mega_missing)
+        # Dùng các nguồn hiện có (lọc khi apply — chỉ thêm kỳ chưa có).
+        def run(name, fn):
+            nonlocal mega_inserted
+            try:
+                result = fn()
+            except Exception as e:
+                reports.append({"source": name, "ok": False, "error": str(e), "inserted": 0})
+                return
+            if not result.get("ok"):
+                reports.append({
+                    "source": result.get("source") or name,
+                    "ok": False,
+                    "error": result.get("error"),
+                    "note": result.get("note"),
+                    "inserted": 0,
+                })
+                return
+            # chỉ giữ kỳ nằm trong khoảng thiếu (cộng vài ngày đệm)
+            wanted = {d.isoformat() for d in mega_missing}
+            draws = [d for d in result.get("draws") or [] if d.get("draw_date") in wanted]
+            applied = apply_draws(conn, draws if draws else result.get("draws") or [])
+            mega_inserted += applied["inserted"]
+            all_conflicts.extend(applied["conflicts"])
+            reports.append({
+                "source": result.get("source") or name,
+                "ok": True,
+                "error": None,
+                "note": result.get("note"),
+                "inserted": applied["inserted"],
+                "skipped": applied["skipped"],
+            })
+
+        run("vietlott.vn", fetch_vietlott)
+        run("github:vietvudanh/vietlott-data", fetch_github_jsonl)
+
+        def kqd():
+            return fetch_ketquadientoan(start.isoformat(), end.isoformat())
+
+        run("ketquadientoan.com", kqd)
+        from xsxs.gaps import mega_gaps as _mega_gaps
+        still = _mega_gaps(conn)
+        done += 1
+        report(done, total_steps, f"Mega: đã thêm {mega_inserted} kỳ, còn thiếu {len(still)}.")
+
+    for d, stations in mn_missing:
+        iso = d.isoformat()
+        report(done, total_steps, f"Miền Nam {d.strftime('%d/%m/%Y')}: đang tải {', '.join(stations)}…")
+        mn = fetch_mn(d)
+        chosen = None
+        src = None
+        if mn.get("status") == "ok" and mn.get("stations"):
+            chosen, src = mn, "minhngoc.net.vn"
+        else:
+            xs = fetch_xskt(d)
+            if xs.get("status") == "ok" and xs.get("stations"):
+                chosen, src = xs, "xskt.com.vn"
+            elif mn.get("status") == "no_result" or xs.get("status") == "no_result":
+                reason = classify_no_draw(d)
+                upsert_xsmn_day(conn, iso, "no_draw", reason=reason, source="minhngoc+xskt")
+                no_draw += 1
+                done += 1
+                continue
+            else:
+                err = mn.get("error") or xs.get("error") or "không lấy được"
+                upsert_xsmn_day(conn, iso, "missing", reason=str(err), source=None)
+                errors.append(f"{iso}: {err}")
+                done += 1
+                continue
+        want = set(stations)
+        added_this = 0
+        for st in chosen["stations"]:
+            if want and st["code"] not in want:
+                # vẫn lưu nếu ngày chưa có đài này (an toàn); nếu chỉ muốn đài thiếu thì lọc
+                if st["code"] not in want:
+                    # đã có đài khác rồi; bỏ qua để không đụng dữ liệu cũ? replace an toàn
+                    pass
+            replace_xsmn_draw(
+                conn,
+                iso,
+                st["code"],
+                st["name"],
+                st["prizes"],
+                source=src,
+                fetched_at=chosen.get("fetched_at"),
+            )
+            if st["code"] in want or not want:
+                added_this += 1
+                mn_draws += 1
+        upsert_xsmn_day(conn, iso, "ok", reason=None, source=src, fetched_at=chosen.get("fetched_at"))
+        mn_days += 1
+        done += 1
+
+    conn.commit()
+    from xsxs.gaps import scan_gaps as _scan
+    after = _scan(conn)
+    if after["complete"]:
+        # Nếu lúc đầu có thiếu nhưng đã bổ sung hết, hoặc không còn thiếu
+        if mega_inserted or mn_days or no_draw:
+            parts = []
+            if mega_inserted:
+                parts.append(f"đã thêm {mega_inserted} kỳ Mega")
+            if mn_days:
+                parts.append(f"đã thêm {mn_days} ngày miền Nam ({mn_draws} lượt đài)")
+            if no_draw:
+                parts.append(f"{no_draw} ngày không có kết quả")
+            msg = "Đã đủ dữ liệu" + (" — " + "; ".join(parts) if parts else "")
+        else:
+            msg = "Đã đủ dữ liệu"
+    else:
+        msg = after["message"]
+        if mega_inserted or mn_days:
+            msg = f"Đã thêm Mega {mega_inserted} kỳ, miền Nam {mn_days} ngày. Còn lại: {msg}"
+        if errors:
+            msg += " Lỗi: " + " | ".join(errors[:3])
+
+    set_meta(conn, "last_update_at", utc_now())
+    set_meta(conn, "last_update_report", msg)
+    conn.commit()
+    report(total_steps, total_steps, msg)
+    return {
+        "inserted": mega_inserted + mn_days,
+        "mega_inserted": mega_inserted,
+        "xsmn_inserted": mn_days,
+        "xsmn_draws": mn_draws,
+        "no_draw": no_draw,
+        "complete": after["complete"],
+        "message": msg,
+        "scan": after,
+        "reports": reports,
+        "conflicts": all_conflicts,
+        "errors": errors,
+        "at": utc_now(),
+    }

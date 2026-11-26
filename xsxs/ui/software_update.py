@@ -180,18 +180,39 @@ class UpdateDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setSpacing(8)
 
+        self.plan = None if local_path else upd.choose_update_plan(manifest)
+        self._apply_mode = "installer"
+        if local_path and upd.is_patch_package(local_path):
+            self._apply_mode = "patch"
+        elif self.plan:
+            self._apply_mode = self.plan["mode"]
+
         if local_path:
-            head = QLabel("Cập nhật từ tệp")
+            head = QLabel("Cập nhật từ tệp" + (" (gói vá nhỏ)" if self._apply_mode == "patch" else " (bộ cài)"))
         else:
             head = QLabel(f"Có phiên bản mới: {manifest['version']}  (đang dùng {VERSION})")
         head.setObjectName("title")
         head.setWordWrap(True)
         lay.addWidget(head)
 
-        sha = QLabel("SHA-256: " + manifest.get("sha256", ""))
+        sha_val = manifest.get("sha256", "")
+        size_line = ""
+        if self.plan and self.plan["mode"] == "patch":
+            sha_val = self.plan["sha256"]
+            psz = self.plan.get("size")
+            size_txt = upd.format_bytes(psz) if psz else "vài trăm KB"
+            size_line = (
+                f"Cập nhật nhỏ (chỉ mã ứng dụng): {size_txt} — "
+                "không cần tải lại bộ cài / runtime (Python, Qt, numpy).\n"
+            )
+        elif self.plan:
+            size_line = "Cập nhật bằng bộ cài đầy đủ (runtime không khớp hoặc không có gói vá).\n"
+
+        sha = QLabel(size_line + "SHA-256: " + sha_val)
         sha.setObjectName("subtitle")
         sha.setWordWrap(True)
         sha.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.size_label = sha
         lay.addWidget(sha)
 
         lay.addWidget(QLabel("Những thay đổi" if not local_path else "Lưu ý"))
@@ -203,10 +224,17 @@ class UpdateDialog(QDialog):
         self.bar = QProgressBar()
         self.bar.setValue(0)
         lay.addWidget(self.bar)
+        if self._apply_mode == "patch":
+            frozen_msg = (
+                "Ứng dụng sẽ tự đóng, thay gói mã nguồn (app/xsxs.zip, giữ bản sao để hoàn tác nếu lỗi), "
+                "rồi mở lại. Dữ liệu trong thư mục người dùng được giữ nguyên."
+            )
+        else:
+            frozen_msg = "Ứng dụng sẽ tự đóng, cài bản mới (giữ dữ liệu trong thư mục người dùng) rồi mở lại."
         self.status = QLabel(
-            "Ứng dụng sẽ tự đóng, cài bản mới (giữ dữ liệu trong thư mục người dùng) rồi mở lại."
+            frozen_msg
             if upd.is_frozen()
-            else "Đang chạy từ mã nguồn: có thể tải và kiểm tra tệp, nhưng không cài đè được. Hãy dùng bộ cài .exe."
+            else "Đang chạy từ mã nguồn: có thể tải và kiểm tra tệp, nhưng không cài đè được. Hãy dùng bản đã cài."
         )
         self.status.setObjectName("subtitle")
         self.status.setWordWrap(True)
@@ -246,8 +274,11 @@ class UpdateDialog(QDialog):
     def _on_prog(self, done, total):
         self.bar.setMaximum(max(total, 1))
         self.bar.setValue(done)
-        tot = f"{total / 1e6:.1f}" if total else "?"
-        self.status.setText(f"Đang tải… {done / 1e6:.1f}/{tot} MB")
+        if total and total < 2_000_000:
+            self.status.setText(f"Đang tải cập nhật nhỏ… {done/1024:.0f}/{total/1024:.0f} KB")
+        else:
+            tot = f"{total / 1e6:.1f}" if total else "?"
+            self.status.setText(f"Đang tải… {done / 1e6:.1f}/{tot} MB")
 
     def _on_fail(self, err: str):
         self.go.setEnabled(True)
@@ -272,12 +303,19 @@ class UpdateDialog(QDialog):
             self.go.setEnabled(True)
             return
         try:
-            upd.launch_setup(exe, expect_version=self.manifest.get("version") or "")
+            ver = self.manifest.get("version") or ""
+            mode = self._apply_mode
+            if mode == "patch" or (exe and upd.is_patch_package(exe)):
+                upd.launch_patch(exe, expect_version=ver)
+                closing = "✔ Tệp hợp lệ (SHA-256 khớp). Đang đóng ứng dụng để áp dụng bản vá…"
+            else:
+                upd.launch_setup(exe, expect_version=ver)
+                closing = "✔ Tệp hợp lệ (SHA-256 khớp). Đang đóng ứng dụng để cài đặt…"
         except Exception as e:
             self.go.setEnabled(True)
             QMessageBox.warning(self, APPNAME, f"Không cài được bản cập nhật:\n{e}")
             return
-        self.status.setText("✔ Tệp hợp lệ (SHA-256 khớp). Đang đóng ứng dụng để cài đặt…")
+        self.status.setText(closing)
         self.accept()
         parent = self.parent()
         if parent is not None:
@@ -348,15 +386,22 @@ class SoftwareUpdateController(QObject):
         if not path:
             return
         try:
-            exe = upd.extract_setup(path)
-            sha = upd.sha256_file(exe)
-            ver = ""  # bộ cài Inno, không đọc dễ từ bên ngoài Linux
-            notes = (
-                "Hãy chỉ dùng tệp tải từ nguồn bạn tin cậy. "
-                f"Bạn có thể so mã SHA-256 với mã do người phát hành cung cấp.\n\nTệp: {path}"
-            )
-            m = {"version": ver or VERSION, "sha256": sha, "notes": notes, "url": Path(path).as_uri()}
-            dlg = UpdateDialog(self.win, m, local_path=exe)
+            if upd.is_patch_package(path):
+                local = upd.extract_app_zip(path)
+                sha = upd.sha256_file(path)
+                notes = (
+                    "Gói vá nhỏ (chỉ mã ứng dụng). Hãy chỉ dùng tệp từ nguồn bạn tin cậy. "
+                    f"Bạn có thể so mã SHA-256 với mã do người phát hành cung cấp.\n\nTệp: {path}"
+                )
+            else:
+                local = upd.extract_setup(path)
+                sha = upd.sha256_file(local)
+                notes = (
+                    "Hãy chỉ dùng tệp tải từ nguồn bạn tin cậy. "
+                    f"Bạn có thể so mã SHA-256 với mã do người phát hành cung cấp.\n\nTệp: {path}"
+                )
+            m = {"version": VERSION, "sha256": sha, "notes": notes, "url": Path(path).as_uri()}
+            dlg = UpdateDialog(self.win, m, local_path=local)
             dlg.exec()
         except Exception as e:
             QMessageBox.warning(self.win, APPNAME, f"Không dùng được tệp này:\n{e}")

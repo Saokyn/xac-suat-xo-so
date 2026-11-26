@@ -2,10 +2,10 @@
 ; Cài theo người dùng (không cần admin) vào %LOCALAPPDATA%\Programs\XSXS
 ; Dữ liệu người dùng ở %LOCALAPPDATA%\XSXS — bộ cài và trình cập nhật không xoá khi cài đè.
 #ifndef AppVer
-  #define AppVer "1.0"
+  #define AppVer "1.1"
 #endif
 #ifndef AppVerFull
-  #define AppVerFull "1.0.0.0"
+  #define AppVerFull "1.1.0.0"
 #endif
 #ifndef DistDir
   #define DistDir "..\dist"
@@ -87,6 +87,8 @@ Filename: "{app}\{#ExeName}"; Flags: nowait runasoriginaluser; Check: WantRelaun
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\app"
+Type: files; Name: "{app}\runtime_version.txt"
 Type: dirifempty; Name: "{app}"
 
 [Code]

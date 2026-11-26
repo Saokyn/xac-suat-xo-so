@@ -1,10 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller onedir — nhẹ: PySide6-Essentials, không WebEngine.
+# PyInstaller onedir — runtime (Python + Qt + numpy) tách khỏi app/xsxs.zip.
+# Entry: packaging/launcher.py (không nhúng gói xsxs vào PYZ).
 import os
 from PyInstaller.utils.hooks import collect_data_files
 
 SPECDIR = SPECPATH if os.path.isdir(SPECPATH) else os.path.dirname(os.path.abspath(SPECPATH))
 ROOT = os.path.abspath(os.path.join(SPECDIR, ".."))
+PKG = os.path.join(ROOT, "packaging")
 
 datas = [
     (os.path.join(ROOT, "data", "xsxs-seed.db"), "data"),
@@ -13,6 +15,10 @@ datas = [
 datas += collect_data_files("tzdata")
 
 excludes = [
+    "xsxs",
+    "xsxs.app",
+    "xsxs.ui",
+    "xsxs.fetchers",
     "PySide6.QtWebEngine",
     "PySide6.QtWebEngineCore",
     "PySide6.QtWebEngineWidgets",
@@ -52,7 +58,6 @@ excludes = [
     "PySide6.QtHttpServer",
     "PySide6.QtSpatialAudio",
     "matplotlib",
-    "numpy",
     "scipy",
     "pandas",
     "tkinter",
@@ -62,12 +67,26 @@ excludes = [
     "pytest",
 ]
 
+hiddenimports = [
+    "runtime_imports",
+    "tzdata",
+    "numpy",
+    "numpy.core",
+    "numpy.linalg",
+    "PySide6",
+    "PySide6.QtCore",
+    "PySide6.QtGui",
+    "PySide6.QtWidgets",
+    "PySide6.QtNetwork",
+    "shiboken6",
+]
+
 a = Analysis(
-    [os.path.join(ROOT, "xsxs.py")],
-    pathex=[ROOT],
+    [os.path.join(PKG, "launcher.py")],
+    pathex=[ROOT, PKG],
     binaries=[],
     datas=datas,
-    hiddenimports=["tzdata"],
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -75,6 +94,11 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+# Phòng hờ: gỡ mã xsxs nếu Analysis vẫn lôi vào.
+a.pure = [x for x in a.pure if not (x[0] == "xsxs" or x[0].startswith("xsxs."))]
+a.datas = [x for x in a.datas if "xsxs" not in str(x[0]).replace("\\\\", "/").split("/")[:1] or "tzdata" in str(x[0])]
+
 pyz = PYZ(a.pure)
 
 exe = EXE(

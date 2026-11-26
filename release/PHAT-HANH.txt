@@ -12,27 +12,51 @@ Cách phát hành bản mới
 ----------------------
 1. Tăng VERSION trong xsxs/__init__.py (ví dụ 1.1) và AppVer/AppVerFull
    trong installer/XSXS.iss + packaging/version_info.txt.
-2. Đẩy lên GitHub (nhánh main). Actions trên windows-latest dựng
-   XacSuatXoSo-Setup-<ver>.exe. Tải artifact về (hoặc tạo git tag v1.1
-   để đính kèm Release — đó là kênh phụ).
-3. Tải bộ cài lên thư mục Drive trên. Chia sẻ "Bất kỳ ai có đường liên kết"
-   (Người xem) → lấy ID file → điền vào trường "url": "gdrive:<ID>".
-4. sha256 = SHA-256 của đúng tệp bộ cài vừa tải lên. Ghi notes bằng tiếng Việt.
-5. Cập nhật NỘI DUNG file latest.json trên Drive
+2. Tăng thêm runtime_version.txt (cạnh exe, ví dụ 1.1) khi ĐỔI runtime
+   (Python / Qt / numpy). Vá nhỏ không đụng file này.
+3. Đẩy lên GitHub (nhánh main). Actions trên windows-latest dựng
+   XacSuatXoSo-Setup-<ver>.exe và XacSuatXoSo-Patch-<ver>.zip + SHA256.txt.
+   Tải artifact của đúng lần dựng trên main. KHÔNG tạo git tag trước để
+   kích hoạt dựng lại (exe không trùng bit). Tạo Release bằng tay từ artifact.
+4. Đưa bộ cài và gói vá lên GitHub Release (URL công khai). Không dùng
+   Drive cho tệp lớn: Drive có thể trả trang HTML "virus scan confirm"
+   thay cho file, làm hỏng kiểm SHA-256. Manifest Drive chỉ chứa JSON nhỏ.
+5. sha256 = SHA-256 của đúng tệp vừa tải lên (bộ cài và patch, hai mã riêng).
+6. Cập nhật NỘI DUNG file latest.json trên Drive
    (Drive: "Quản lý phiên bản → Tải lên phiên bản mới") để GIỮ NGUYÊN ID
-   manifest. Không tạo file manifest mới (đổi ID thì app cũ không tìm thấy).
-6. Cả hai file (manifest + bộ cài) phải để "Bất kỳ ai có đường liên kết".
-   Connector Google Drive của bot không đặt được quyền này — cần làm tay
-   một lần cho mỗi file bộ cài mới (file manifest đã chia sẻ thì giữ nguyên).
+   manifest 1lOXhJRwbPDvoummz8du1jR7krce-HET7. Không tạo file manifest mới.
+   Đồng thời cập nhật release/latest.json trên GitHub (FALLBACK_MANIFEST_URL).
+   Manifest đã chia sẻ "Bất kỳ ai có đường liên kết" — giữ nguyên ID.
 
-Mẫu latest.json
----------------
+Mẫu latest.json (1.1+)
+----------------------
 {
   "version": "1.1",
-  "url": "gdrive:<ID_BO_CAI>",
-  "sha256": "<64 ky tu hex thuong>",
-  "notes": "Phiên bản 1.1\n• …"
+  "url": "https://github.com/Saokyn/xac-suat-xo-so/releases/latest/download/XacSuatXoSo-Setup-1.1.exe",
+  "sha256": "<64 ky tu hex thuong của bộ cài>",
+  "runtime_version": "1.1",
+  "notes": "Phiên bản 1.1\n• …",
+  "patch": {
+    "url": "https://github.com/Saokyn/xac-suat-xo-so/releases/latest/download/XacSuatXoSo-Patch-1.1.zip",
+    "sha256": "<64 ky tu hex thuong của gói vá>",
+    "min_runtime": "1.1"
+  }
 }
+
+Client 1.0 chỉ đọc version/url/sha256/notes → luôn tải bộ cài đầy đủ khi thấy bản mới.
+Client 1.1+: nếu runtime đã cài >= min_runtime thì tải gói vá (vài trăm KB),
+kiểm SHA-256, đổi app/xsxs.zip (giữ .bak, hoàn tác nếu lỗi) rồi mở lại;
+không khớp runtime thì dùng bộ cài đầy đủ như cũ.
+
+Bố cục thư mục cài 1.1
+----------------------
+%LOCALAPPDATA%\Programs\XSXS\
+  XSXS.exe              launcher ổn định
+  runtime_version.txt   phiên bản runtime (1.1)
+  app\xsxs.zip          mã nguồn app (nơi vá nhỏ thay)
+  _internal\            Python + Qt + numpy + seed (không đổi khi vá nhỏ)
+
+Không đóng gói screenshots-*, research, mockups, cache thừa.
 
 Dữ liệu người dùng
 ------------------
@@ -44,3 +68,35 @@ Chạy từ mã nguồn
 ----------------
 chay.bat vẫn dùng được để mở app khi dev (cần Python). Trình cập nhật phần mềm
 chỉ cài đè được khi chạy bản .exe đã cài.
+
+Bản 1.0
+-------
+Bộ cài: XacSuatXoSo-Setup-1.0.exe
+SHA-256: ca2fb3acdfad7edc5a4db05b1582a5c8840c1e3171a597826c5c00cd3376632f
+Kích thước: 33.862.145 byte (32,3 MB)
+File Drive bộ cài: 13f6tc6_p28-bEyvV3FULluT0hkEoEe21
+Trường url trong latest.json bản 1.0 trỏ tới GitHub Release
+  https://github.com/Saokyn/xac-suat-xo-so/releases/download/v1.0/XacSuatXoSo-Setup-1.0.exe
+vì connector Google Drive không đặt được quyền “Bất kỳ ai có đường liên kết”.
+App vẫn nhúng ID manifest Drive; nếu Drive chưa chia sẻ công khai, app tự chuyển
+sang latest.json trên GitHub Releases (FALLBACK_MANIFEST_URL).
+
+Khi Amli đã chia sẻ công khai cả latest.json lẫn file bộ cài trên Drive, các bản
+sau có thể dùng "url": "gdrive:<ID_BO_CAI>" như Chuyển Ebook / Nâng Ảnh HD.
+
+Lưu ý: tạo git tag v* sẽ chạy lại Actions và dựng exe không trùng bit-by-bit
+(SHA khác). Nếu đã ghi SHA vào latest.json thì hãy tải artifact của đúng lần
+build đó, hoặc tính lại SHA rồi cập nhật manifest.
+
+Bản 1.1
+-------
+Bộ cài: XacSuatXoSo-Setup-1.1.exe
+Gói vá: XacSuatXoSo-Patch-1.1.zip
+SHA-256 và kích thước: ghi sau khi Actions dựng xong (cùng SHA256.txt).
+URL GitHub (dùng trong manifest, tránh trang xác nhận quét virus của Drive):
+  https://github.com/Saokyn/xac-suat-xo-so/releases/download/v1.1/XacSuatXoSo-Setup-1.1.exe
+  https://github.com/Saokyn/xac-suat-xo-so/releases/download/v1.1/XacSuatXoSo-Patch-1.1.zip
+Manifest Drive: giữ nguyên ID 1lOXhJRwbPDvoummz8du1jR7krce-HET7 (ghi đè nội dung).
+Mega 6/45 lịch quay thực tế trong CSDL: Thứ Tư / Thứ Sáu / Chủ Nhật
+(không phải Thứ Ba / Năm / CN). Ngày nghỉ đã biết: Tết và COVID Mega
+(01–22/04/2020, 25/07–15/08/2021) — ngắn hơn COVID miền Nam.

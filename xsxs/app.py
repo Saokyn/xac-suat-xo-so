@@ -139,6 +139,73 @@ def main(argv: list[str] | None = None) -> int:
             app.processEvents()
             grab("09-cua-so-voi-menu.png")
             menu.close()
+            app.processEvents()
+
+            # --- ảnh v1.1: nút cập nhật đến hôm nay, dự đoán, cập nhật nhỏ ---
+            from PySide6.QtWidgets import QMessageBox
+            import time as _time
+
+            win.game.setCurrentIndex(0)
+            win.tabs.setCurrentIndex(1)
+            app.processEvents()
+            grab("10-nut-cap-nhat-den-hom-nay.png")
+
+            box = QMessageBox(win)
+            box.setWindowTitle("Cập nhật dữ liệu đến hôm nay")
+            box.setText("Đã đủ dữ liệu")
+            box.setIcon(QMessageBox.Information)
+            box.setStandardButtons(QMessageBox.Ok)
+            box.show()
+            app.processEvents()
+            grab("11-ket-qua-du-du-lieu.png", box)
+            box.close()
+            app.processEvents()
+
+            win.game.setCurrentIndex(0)
+            win.tabs.setCurrentIndex(2)
+            app.processEvents()
+            win.predict_page.ensure_computed()
+            t0 = _time.time()
+            while win.predict_page._bundle is None and (_time.time() - t0) < 90:
+                app.processEvents()
+                _time.sleep(0.05)
+            app.processEvents()
+            grab("12-du-doan-mega.png")
+
+            win.game.setCurrentIndex(1)
+            win.mn_page.setCurrentIndex(2)
+            app.processEvents()
+            win.mn_page.predict_page.ensure_computed()
+            t0 = _time.time()
+            while win.mn_page.predict_page._bundle is None and (_time.time() - t0) < 90:
+                app.processEvents()
+                _time.sleep(0.05)
+            app.processEvents()
+            grab("13-du-doan-mien-nam.png")
+
+            dummy_patch = {
+                "version": "1.2",
+                "url": "https://github.com/Saokyn/xac-suat-xo-so/releases/download/v1.2/XacSuatXoSo-Setup-1.2.exe",
+                "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "runtime_version": "1.1",
+                "notes": (
+                    "Phiên bản minh hoạ cập nhật nhỏ\n"
+                    "• Chỉ thay mã ứng dụng (app/xsxs.zip).\n"
+                    "• Runtime (Python, Qt, numpy) giữ nguyên vì đã khớp min_runtime 1.1."
+                ),
+                "patch": {
+                    "url": "https://github.com/Saokyn/xac-suat-xo-so/releases/download/v1.2/XacSuatXoSo-Patch-1.2.zip",
+                    "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+                    "min_runtime": "1.1",
+                    "size": 280000,
+                },
+            }
+            dlg2 = UpdateDialog(win, dummy_patch)
+            dlg2.show()
+            app.processEvents()
+            grab("14-cap-nhat-nho.png", dlg2)
+            dlg2.close()
+            app.processEvents()
             app.quit()
 
         QTimer.singleShot(400, sequence)

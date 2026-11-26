@@ -1,6 +1,12 @@
 {
-  "version": "1.0",
-  "url": "gdrive:THAY_BANG_ID_BO_CAI",
+  "version": "1.1",
+  "url": "https://github.com/Saokyn/xac-suat-xo-so/releases/latest/download/XacSuatXoSo-Setup-1.1.exe",
   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-  "notes": "Phiên bản 1.0\n• Ứng dụng thống kê Mega 6/45 và xổ số miền Nam.\n• Cập nhật phần mềm trong ứng dụng; dữ liệu giữ tại %LOCALAPPDATA%\\XSXS."
+  "runtime_version": "1.1",
+  "notes": "Phiên bản 1.1\n• Tách runtime và mã app: cập nhật nhỏ chỉ tải app/xsxs.zip khi runtime khớp.\n• Nút Cập nhật dữ liệu đến hôm nay (điền đúng kỳ/ngày còn thiếu, trừ ngày nghỉ COVID/Tết đã biết).\n• Mô hình xác suất Mega 6/45 và lô miền Nam (đều, Bayes, gần đây, Markov) kèm backtest trung thực.",
+  "patch": {
+    "url": "https://github.com/Saokyn/xac-suat-xo-so/releases/latest/download/XacSuatXoSo-Patch-1.1.zip",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "min_runtime": "1.1"
+  }
 }

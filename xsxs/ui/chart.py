@@ -16,6 +16,7 @@ class FrequencyChart(QWidget):
         self.expected = 0.0
         self.mode = "mega"  # mega | loto
         self.caption = ""
+        self.unit = "count"  # count | prob
         self.setMinimumHeight(340)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setStyleSheet(f"background:{CARD};")
@@ -26,6 +27,7 @@ class FrequencyChart(QWidget):
         self.n_units = n_draws
         self.expected = (n_draws * 6 / 45.0) if n_draws else 0
         self.mode = "mega"
+        self.unit = "count"
         self.caption = f"{n_draws} kỳ"
         self.update()
 
@@ -37,7 +39,22 @@ class FrequencyChart(QWidget):
         self.n_units = n_values
         self.expected = (n_values / 100.0) if n_values else 0
         self.mode = "loto"
+        self.unit = "count"
         self.caption = caption or f"{n_values} lượt số"
+        self.update()
+
+
+    def set_probs(self, probs: list[float], uniform: float, mode: str = "mega", caption: str = "") -> None:
+        """Xác suất từng số so với đường cơ sở đều."""
+        self.counts = [float(x) * 100.0 for x in (probs or [])]  # hiển thị %
+        n = 45 if mode == "mega" else 100
+        if len(self.counts) != n:
+            self.counts = (self.counts + [0.0] * n)[:n]
+        self.n_units = 1 if any(self.counts) else 0
+        self.expected = float(uniform) * 100.0
+        self.mode = mode
+        self.unit = "prob"
+        self.caption = caption or "xác suất (%)"
         self.update()
 
     def paintEvent(self, _event):
@@ -67,7 +84,8 @@ class FrequencyChart(QWidget):
             p.setPen(QPen(QColor(LINE), 1))
             p.drawLine(int(chart.left()), int(y), int(chart.right()), int(y))
             p.setPen(QColor(MUTED))
-            p.drawText(QRect(0, int(y) - 8, left - 6, 16), Qt.AlignRight | Qt.AlignVCenter, f"{val:.0f}")
+            fmt = f"{val:.2f}" if getattr(self, "unit", "count") == "prob" and val < 10 else f"{val:.0f}"
+            p.drawText(QRect(0, int(y) - 8, left - 6, 16), Qt.AlignRight | Qt.AlignVCenter, fmt)
 
         if expected > 0:
             ye = chart.bottom() - (expected - y_min) / (y_max - y_min) * chart.height()
@@ -105,7 +123,9 @@ class FrequencyChart(QWidget):
         p.drawText(
             QRect(left, 4, chart.width(), 20),
             Qt.AlignLeft,
-            f"Số lần xuất hiện  ·  {self.caption}  ·  kỳ vọng đều = {exp_s}"
-            + (f"  ·  thấp nhất {vmin}  ·  cao nhất {vmax}" if self.n_units else ""),
+            (("Xác suất (%)" if getattr(self, "unit", "count") == "prob" else "Số lần xuất hiện")
+            + f"  ·  {self.caption}  ·  kỳ vọng đều = {exp_s}"
+            + (f"  ·  thấp nhất {vmin:.2f}  ·  cao nhất {vmax:.2f}" if self.n_units and getattr(self, "unit", "count") == "prob"
+               else (f"  ·  thấp nhất {vmin}  ·  cao nhất {vmax}" if self.n_units else ""))),
         )
         p.end()
