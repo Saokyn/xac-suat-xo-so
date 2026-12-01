@@ -205,4 +205,51 @@ QTabWidget#main-tabs::pane {{
 QTabWidget#main-tabs QTabBar::tab {{
     padding: 7px 11px;
 }}
+QFrame#next-card {{
+    background: #FFFFFF;
+    border: 2px solid #1F5C4D;
+    border-radius: 12px;
+}}
+QLabel#next-kicker {{ color: #1F5C4D; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
+QLabel#next-game {{ font-size: 18px; font-weight: 700; color: #1F1F1C; }}
+QLabel#next-target {{ font-size: 14px; color: #1F1F1C; }}
+QLabel#ball {{
+    background: #1F5C4D;
+    color: #FFFFFF;
+    font-size: 20px;
+    font-weight: 700;
+    border-radius: 22px;
+    min-width: 44px;
+    min-height: 44px;
+    max-height: 44px;
+    padding: 0px 6px;
+}}
+QLabel#ball-bonus {{
+    background: #C45C26;
+    color: #FFFFFF;
+    font-size: 20px;
+    font-weight: 700;
+    border-radius: 22px;
+    min-width: 44px;
+    min-height: 44px;
+    max-height: 44px;
+    padding: 0px 6px;
+}}
+QLabel#ball-caption {{ color: #6B6A64; font-size: 11px; font-weight: 600; }}
+QLabel#next-model {{ color: #1F1F1C; font-size: 12px; }}
+QLabel#next-honest {{
+    background: #F8F1E3;
+    color: #5C4A1F;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+}}
+QLabel#section-title {{ font-weight: 600; font-size: 14px; }}
+QLabel#policy-note {{
+    background: #E7F1ED;
+    color: #1F5C4D;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+}}
 """

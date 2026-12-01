@@ -130,6 +130,10 @@ class MienNamPage(QTabWidget):
         self.addTab(self._tab_data(), "Dữ liệu")
         self.oracle_page = OraclePage(self.db_path, kind="mn", parent=self)
         self.addTab(self.oracle_page, "Gieo quẻ / Rút bài")
+        from xsxs.ui.history import PredictionHistoryView
+
+        self.history = PredictionHistoryView(self.db_path, default_game="mn_lo2", parent=self)
+        self.addTab(self.history, "Lịch sử dự đoán")
         self.setCurrentIndex(1)
 
     def _on_tab(self, idx: int):
@@ -137,6 +141,8 @@ class MienNamPage(QTabWidget):
             self.predict_page.ensure_computed()
         if idx == 5 and hasattr(self, "oracle_page"):
             self.oracle_page.ensure_backtest()
+        if idx == 6 and hasattr(self, "history"):
+            self.history.reload()
 
     def _conn(self):
         return connect(self.db_path)

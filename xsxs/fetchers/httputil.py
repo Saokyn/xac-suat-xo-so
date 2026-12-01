@@ -74,3 +74,27 @@ def http_post_raw(
         raise FetchError(f"HTTP {e.code} khi POST {url}", status=e.code, body=raw) from e
     except Exception as e:
         raise FetchError(f"Không kết nối được {url}: {e}") from e
+
+
+def http_get_range(url: str, start: int, end: int | None = None, timeout: int = 40) -> tuple[int, bytes, int | None]:
+    """GET một đoạn byte. Trả về (status, dữ liệu, tổng kích thước nếu server báo).
+
+    status 206 = đúng đoạn; 200 = server trả cả file (không hỗ trợ Range).
+    """
+    rng = f"bytes={start}-" if end is None else f"bytes={start}-{end}"
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*", "Range": rng})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = resp.read()
+            total = None
+            cr = resp.headers.get("Content-Range") or ""
+            if "/" in cr:
+                tail = cr.rsplit("/", 1)[1].strip()
+                if tail.isdigit():
+                    total = int(tail)
+            return resp.status, data, total
+    except urllib.error.HTTPError as e:
+        body = e.read() if hasattr(e, "read") else b""
+        raise FetchError(f"HTTP {e.code} khi lấy {url}", status=e.code, body=body) from e
+    except Exception as e:
+        raise FetchError(f"Không kết nối được {url}: {e}") from e

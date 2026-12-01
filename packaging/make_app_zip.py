@@ -50,6 +50,9 @@ def collect_xsxs_files(root: Path) -> list[Path]:
             continue
         if should_skip(p, root):
             continue
+        if p.suffix == ".gz" and p.parent.name == "seed_extra":
+            files.append(p)  # lịch sử gói kèm các trò Vietlott khác
+            continue
         if p.suffix not in (".py", ".txt"):
             # mã nguồn app + ghi chú nguồn (oracle/NGUON.txt)
             continue

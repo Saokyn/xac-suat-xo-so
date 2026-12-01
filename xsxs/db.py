@@ -82,6 +82,9 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    from xsxs.vl_store import init_vl_schema
+
+    init_vl_schema(conn)
     conn.commit()
 
 

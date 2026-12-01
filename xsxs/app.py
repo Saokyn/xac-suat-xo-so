@@ -16,7 +16,10 @@ def _selftest(db_path: Path) -> int:
     try:
         mega = conn.execute("SELECT COUNT(*) AS n FROM mega645").fetchone()["n"]
         days = conn.execute("SELECT COUNT(*) AS n FROM xsmn_day").fetchone()["n"]
-        print(f"SELFTEST_OK version={VERSION} db={db_path} mega={mega} xsmn_days={days}")
+        vl = {r["game"]: r["n"] for r in conn.execute("SELECT game, COUNT(*) AS n FROM vl_draw GROUP BY game")}
+        preds = conn.execute("SELECT COUNT(*) AS n FROM prediction_log").fetchone()["n"]
+        vl_txt = ",".join(f"{k}:{v}" for k, v in sorted(vl.items())) or "none"
+        print(f"SELFTEST_OK version={VERSION} db={db_path} mega={mega} xsmn_days={days} vietlott={vl_txt} predictions={preds}")
         return 0
     finally:
         conn.close()
@@ -43,6 +46,12 @@ def main(argv: list[str] | None = None) -> int:
 
     db_path = ensure_user_db() if not args.db else Path(args.db)
     conn = connect(db_path)
+    try:
+        from xsxs.vl_update import import_bundled_seed
+
+        import_bundled_seed(conn)  # lần đầu: lịch sử 6/55, 5/35, Max 3D, 3D Pro gói kèm
+    except Exception as e:  # không chặn mở app
+        print(f"Không nạp được dữ liệu Vietlott gói kèm: {e}", file=sys.stderr)
     conn.close()
 
     if args.selftest:

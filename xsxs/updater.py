@@ -361,6 +361,11 @@ def update_all(conn: sqlite3.Connection) -> dict:
         mn_message=None,  # đã có dòng xsmn trong reports
     )
     all_failed = update_all_failed(reports, mega_ins, mn_ins)
+    vl = _update_vl(conn)
+    if vl.get("short"):
+        short = (short.rstrip(".") + " · " + vl["short"]) if mega_ins or mn_ins else vl["short"][0].upper() + vl["short"][1:]
+    if vl.get("details"):
+        details = details + "\n" + vl["details"]
     set_meta(conn, "last_update_at", utc_now())
     set_meta(conn, "last_update_report", short)
     conn.commit()
@@ -375,10 +380,21 @@ def update_all(conn: sqlite3.Connection) -> dict:
         "at": utc_now(),
         "mega": mega,
         "xsmn": mn,
+        "vl": vl,
     }
 
 
-def update_to_today(conn: sqlite3.Connection, progress=None) -> dict:
+def _update_vl(conn: sqlite3.Connection) -> dict:
+    """Các trò Vietlott khác + đối chiếu lịch sử dự đoán. Lỗi không làm hỏng cập nhật Mega/MN."""
+    try:
+        from xsxs.vl_update import update_vietlott_games
+
+        return update_vietlott_games(conn)
+    except Exception as e:  # pragma: no cover - phòng hờ
+        return {"inserted": 0, "short": "", "details": f"Vietlott khác: lỗi — {e}."}
+
+
+def _update_to_today_core(conn: sqlite3.Connection, progress=None) -> dict:
     """Bổ sung đúng các kỳ/ngày/đài còn thiếu đến hôm nay (giờ VN).
 
     progress(done, total, message) — tuỳ chọn, để hiện tiến độ trên giao diện.
@@ -558,3 +574,25 @@ def update_to_today(conn: sqlite3.Connection, progress=None) -> dict:
         "errors": errors,
         "at": utc_now(),
     }
+
+
+def update_to_today(conn: sqlite3.Connection, progress=None) -> dict:
+    """Bổ sung kỳ/ngày còn thiếu (Mega, miền Nam) rồi cập nhật các trò Vietlott khác."""
+    res = _update_to_today_core(conn, progress)
+    if progress:
+        progress(0, 0, "Đang cập nhật Power 6/55, Lotto 5/35, Max 3D, Keno, Bingo18…")
+    vl = _update_vl(conn)
+    res["vl"] = vl
+    short = res.get("short") or res.get("message") or ""
+    details = res.get("details") or res.get("message") or short
+    if vl.get("short"):
+        if short in ("", "Đã đủ dữ liệu"):
+            short = vl["short"][0].upper() + vl["short"][1:] + (" · Mega/miền Nam đã đủ" if short else "")
+        else:
+            short = short.rstrip(".") + " · " + vl["short"]
+    if vl.get("details"):
+        details = (details + "\n" if details else "") + vl["details"]
+    res["short"] = short
+    res["details"] = details
+    res["inserted"] = (res.get("inserted") or 0) + (vl.get("inserted") or 0)
+    return res

@@ -31,6 +31,7 @@ from xsxs.predict_gdb6 import load_gdb6_sample, make_view
 from xsxs.ui.chart import FrequencyChart
 from xsxs.ui.gdb6 import Gdb6Panel
 from xsxs.ui.scrollpage import wrap_page_scroll
+from xsxs.ui.vl_widgets import NextDrawCard, vn_date
 from xsxs.weekday_map import WeekdaySchedule, load_schedule, mega_weekdays_from_dates
 from xsxs.xsmn_stations import CODE_TO_NAME
 
@@ -131,9 +132,19 @@ class _ComputeWorker(QThread):
                 if self.kind == "mn":
                     gdb6 = load_gdb6_sample(conn)
                     sched = load_schedule(conn)
+                card = None
+                try:
+                    from xsxs.next_card import mega_card, mn_card
+
+                    if self.kind == "mega":
+                        card = mega_card(conn)
+                    else:
+                        card = mn_card(conn, gdb6_sample=gdb6, sched=sched)
+                except Exception as e:  # thẻ lỗi không chặn phần còn lại
+                    card = str(e)
             finally:
                 conn.close()
-            self.ok.emit((source, gdb6, sched))
+            self.ok.emit((source, gdb6, sched, card))
         except Exception as e:
             self.fail.emit(str(e))
 
@@ -159,6 +170,12 @@ class PredictPage(QWidget):
         v = QVBoxLayout(inner)
         v.setContentsMargins(0, 8, 8, 28)
         v.setSpacing(8)
+
+        self.card = NextDrawCard()
+        self.card.model_changed.connect(self._on_card_model)
+        self._card_data = None
+        self._card_model = "bayes"
+        v.addWidget(self.card)
 
         note = QLabel(HONEST_NOTE)
         note.setObjectName("subtitle")
@@ -464,8 +481,45 @@ class PredictPage(QWidget):
         self.model.set_bundle(shown, sort_key=self.model_box.currentData() or "bayes")
         self._fill_gdb6()
 
+    def _on_card_model(self, key: str):
+        self._card_model = key
+        self._fill_card()
+
+    def _fill_card(self):
+        c = self._card_data
+        if c is None:
+            self.card.set_empty("Mega 6/45" if self.kind == "mega" else "Miền Nam", "Chưa có dữ liệu.")
+            return
+        if isinstance(c, str):
+            self.card.set_empty("Mega 6/45" if self.kind == "mega" else "Miền Nam", "Không tính được thẻ dự đoán: " + c)
+            return
+        key = self._card_model if self._card_model in c.picks else c.default
+        self.card.set_models([(k, c.labels[k]) for k in c.picks], key)
+        saved = "Đã lưu vào «Lịch sử dự đoán» (giữ bản đầu tiên cho kỳ này)."
+        if c.game == "mega":
+            target = (f"Kỳ {c.target_id}  ·  {vn_date(c.target_date)}  ·  {c.target_time}   "
+                      f"(sau kỳ {c.extra['after_id']} ngày {vn_date(c.extra['after_date'])})")
+            groups = [("6 số", c.picks[key], "ball")]
+            model_line = f"Mô hình: {c.labels[key]} · toàn bộ {c.extra['n']:,} kỳ (không lọc thứ). ".replace(",", ".") + saved
+            honest = c.honest[key]
+        else:
+            target = f"Ngày quay {vn_date(c.target_date)}  ·  {c.target_note}"
+            groups = [("Lô 2 số GĐB\n(10 số)", c.picks[key][:5], "ball"), ("", c.picks[key][5:], "ball")]
+            g6 = c.extra.get("gdb6")
+            honest = c.honest[key]
+            if g6:
+                groups.append(("GĐB 6 chữ số", [g6["number"]], "ball-bonus"))
+                honest += " GĐB 6 chữ số: " + g6["line"]
+            model_line = (f"Lô 2 số: {c.labels[key]} · lọc theo các đài quay ngày đó. "
+                          f"GĐB 6 chữ số: chữ số phổ biến nhất từng hàng. " + saved)
+        self.card.set_content("Mega 6/45" if c.game == "mega" else "Miền Nam — xổ số kiến thiết",
+                              target, groups, model_line, honest)
+
     def _on_ok(self, result):
-        if isinstance(result, tuple) and len(result) == 3:
+        card = None
+        if isinstance(result, tuple) and len(result) == 4:
+            source, gdb6, sched, card = result
+        elif isinstance(result, tuple) and len(result) == 3:
             source, gdb6, sched = result
         elif isinstance(result, tuple) and len(result) == 2:
             source, gdb6 = result
@@ -473,6 +527,8 @@ class PredictPage(QWidget):
         else:
             source, gdb6, sched = result, None, None
         self.btn_run.setEnabled(True)
+        self._card_data = card
+        self._fill_card()
         self._source = source
         self._gdb6_sample = gdb6
         self._sched = sched

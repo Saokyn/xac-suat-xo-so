@@ -37,6 +37,8 @@ from xsxs.ui.mien_nam import MienNamPage
 from xsxs.ui.software_update import SoftwareUpdateController
 from xsxs.ui.styles import STYLE
 from xsxs.ui.oracle import OraclePage
+from xsxs.games import GAME_ORDER, GAMES
+from xsxs.ui.history import PredictionHistoryView
 from xsxs.ui.predict import PredictPage
 from xsxs.ui.scrollpage import wrap_page_scroll
 from xsxs.ui.update_notice import UpdateNotice, UpdateToast
@@ -201,6 +203,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._tab_data(), "Dữ liệu")
         self.oracle_page = OraclePage(self.db_path, kind="mega", parent=self)
         self.tabs.addTab(self.oracle_page, "Gieo quẻ / Rút bài")
+        self.mega_history = PredictionHistoryView(self.db_path, default_game="mega", parent=self)
+        self.tabs.addTab(self.mega_history, "Lịch sử dự đoán")
         self.tabs.setCurrentIndex(1)
         self.tabs.currentChanged.connect(self._on_mega_tab)
 
@@ -209,6 +213,7 @@ class MainWindow(QMainWindow):
         self.mn_page.setDocumentMode(True)
         self.stack.addWidget(self.tabs)
         self.stack.addWidget(self.mn_page)
+        self.vl_pages: dict = {}
         layout.addWidget(self.stack, 1)
         self._toast = UpdateToast(root)
 
@@ -231,7 +236,7 @@ class MainWindow(QMainWindow):
         controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(8)
         self.game = QComboBox()
-        self.game.addItems(["Mega 6/45", "Miền Nam"])
+        self.game.addItems(["Mega 6/45", "Miền Nam"] + [GAMES[g].name for g in GAME_ORDER])
         self.game.setMinimumWidth(150)
         self.game.setFixedHeight(32)
         self.game.currentIndexChanged.connect(self._on_game)
@@ -491,8 +496,29 @@ class MainWindow(QMainWindow):
         v.addStretch()
         return w
 
+    def vl_page(self, game: str):
+        """Trang trò Vietlott khác — tạo khi mở lần đầu để khởi động nhanh."""
+        page = self.vl_pages.get(game)
+        if page is None:
+            from xsxs.ui.vl_game import VietlottGamePage
+
+            page = VietlottGamePage(self.db_path, game, self)
+            self.vl_pages[game] = page
+            self.stack.addWidget(page)
+        return page
+
+    def current_vl_game(self) -> str | None:
+        idx = self.game.currentIndex() if getattr(self, "game", None) is not None else 0
+        if idx >= 2 and idx - 2 < len(GAME_ORDER):
+            return GAME_ORDER[idx - 2]
+        return None
+
     def _on_game(self, idx: int):
-        self.stack.setCurrentIndex(1 if idx == 1 else 0)
+        g = self.current_vl_game()
+        if g:
+            self.stack.setCurrentWidget(self.vl_page(g))
+        else:
+            self.stack.setCurrentIndex(1 if idx == 1 else 0)
         self._refresh_header()
 
     def _set_range(self, value):
@@ -536,9 +562,17 @@ class MainWindow(QMainWindow):
             conn.close()
         if hasattr(self, "mn_page"):
             self.mn_page.reload()
+        for page in getattr(self, "vl_pages", {}).values():
+            page.reload()
+        if hasattr(self, "mega_history"):
+            self.mega_history.reload()
         self._refresh_header()
 
     def _refresh_header(self):
+        g = self.current_vl_game()
+        if g and g in getattr(self, "vl_pages", {}):
+            self._set_status(self.vl_pages[g].header_status())
+            return
         if getattr(self, "game", None) is not None and self.game.currentIndex() == 1 and hasattr(self, "mn_page"):
             self._set_status(self.mn_page.header_status())
             return
@@ -731,6 +765,8 @@ class MainWindow(QMainWindow):
             self.predict_page.ensure_computed()
         if idx == 5 and hasattr(self, "oracle_page"):
             self.oracle_page.ensure_backtest()
+        if idx == 6 and hasattr(self, "mega_history"):
+            self.mega_history.reload()
 
     def start_update_today(self):
         if self._worker and self._worker.isRunning():
