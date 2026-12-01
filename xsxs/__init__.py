@@ -1,7 +1,7 @@
 """Xác Suất Xổ Số — ứng dụng thống kê xổ số dùng cá nhân, offline."""
 
-__version__ = "1.4"
-VERSION = "1.4"
+__version__ = "1.5"
+VERSION = "1.5"
 APPNAME = "Xác Suất Xổ Số"
 PUBLISHER = "Amli Kasa"
 COPYRIGHT = "© 2026 Amli Kasa"

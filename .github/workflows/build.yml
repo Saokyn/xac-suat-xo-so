@@ -75,7 +75,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path installer_out | Out-Null
-          python packaging/make_patch_zip.py --app-zip dist/XSXS/app/xsxs.zip --out installer_out/XacSuatXoSo-Patch-1.4.zip
+          python packaging/make_patch_zip.py --app-zip dist/XSXS/app/xsxs.zip --out installer_out/XacSuatXoSo-Patch-1.5.zip
           $lines = @()
           Get-ChildItem installer_out/XacSuatXoSo-Setup-*.exe, installer_out/XacSuatXoSo-Patch-*.zip | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
@@ -84,13 +84,13 @@ jobs:
             Write-Host $line
           }
           $lines | Set-Content -Path installer_out/SHA256.txt -Encoding ascii
-          if (-not (Test-Path installer_out/XacSuatXoSo-Setup-1.4.exe)) { throw "missing installer" }
-          if (-not (Test-Path installer_out/XacSuatXoSo-Patch-1.4.zip)) { throw "missing patch" }
+          if (-not (Test-Path installer_out/XacSuatXoSo-Setup-1.5.exe)) { throw "missing installer" }
+          if (-not (Test-Path installer_out/XacSuatXoSo-Patch-1.5.zip)) { throw "missing patch" }
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: XacSuatXoSo-1.4
+          name: XacSuatXoSo-1.5
           path: |
             installer_out/XacSuatXoSo-Setup-*.exe
             installer_out/XacSuatXoSo-Patch-*.zip
