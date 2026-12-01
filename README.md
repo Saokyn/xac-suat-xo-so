@@ -2,13 +2,12 @@
 
 Ứng dụng Windows 11 (cũng chạy được từ mã nguồn trên Linux) để thống kê và kiểm chứng xác suất xổ số, dùng cá nhân, offline.
 
-Phạm vi hiện tại: **Vietlott Mega 6/45**, **Xổ số miền Nam** và (từ 1.6) **Power 6/55, Lotto 5/35, Max 3D / 3D+, Max 3D Pro, Keno, Bingo18**.
+Phạm vi hiện tại: **Vietlott Mega 6/45**, **Xổ số miền Nam** và (từ 1.6) **Power 6/55, Lotto 5/35, Max 3D / 3D+, Max 3D Pro**.
 
 ### Trò Vietlott mới (1.6)
 
 - Nguồn: vietlott.vn (AjaxPro, thử trước — thường bị chặn ngoài VN) → bản sao GitHub `vietvudanh/vietlott-data` → ketquadientoan.com (6/55, 5/35). Mỗi trò có **nhập tay** (tab Dữ liệu).
 - 6/55, 5/35, Max 3D, 3D Pro có lịch sử gói kèm ứng dụng (chạy offline). Max 3D+ dùng chung kết quả Max 3D.
-- Keno (~119 kỳ/ngày) và Bingo18 (~159 kỳ/ngày) chỉ giữ **N ngày gần nhất** (mặc định 60, chọn 14–365 ở tab Dữ liệu): đủ để phát hiện lệch vài %, tải ~1–1,5 MB, tính dưới 1 giây; dữ liệu cũ của nguồn lại thiếu nhiều kỳ.
 - Mỗi trò: kiểm định ngẫu nhiên, thống kê mẫu hình, mô hình dự đoán, backtest walk-forward so với chọn ngẫu nhiên (p một phía). Kết quả backtest đến nay: **không mô hình nào tốt hơn ngẫu nhiên một cách đáng tin**.
 - **Lịch sử dự đoán**: mỗi (trò, kỳ, mô hình) chỉ lưu bản đầu tiên; sau khi cập nhật, app điền kết quả thực tế và số trùng, và tóm tắt trung bình trùng so với ngẫu nhiên.
 

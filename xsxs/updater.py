@@ -580,7 +580,7 @@ def update_to_today(conn: sqlite3.Connection, progress=None) -> dict:
     """Bổ sung kỳ/ngày còn thiếu (Mega, miền Nam) rồi cập nhật các trò Vietlott khác."""
     res = _update_to_today_core(conn, progress)
     if progress:
-        progress(0, 0, "Đang cập nhật Power 6/55, Lotto 5/35, Max 3D, Keno, Bingo18…")
+        progress(0, 0, "Đang cập nhật Power 6/55, Lotto 5/35, Max 3D, Max 3D Pro…")
     vl = _update_vl(conn)
     res["vl"] = vl
     short = res.get("short") or res.get("message") or ""

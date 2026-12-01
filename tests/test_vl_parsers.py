@@ -47,21 +47,14 @@ class TestMirrorJsonl(unittest.TestCase):
         self.assertEqual(bad, 0)
         self.assertEqual(draws[-1]["draw_id"], "00812")
 
-    def test_keno_hash_id_and_since(self):
-        text = _read("mirror_keno.jsonl")
-        draws, bad = src.parse_jsonl_text(GAMES["keno"], text)
-        self.assertEqual(bad, 0)
-        self.assertEqual(draws[-1]["draw_id"], "0304942")
-        self.assertEqual(len(draws[-1]["nums"]), 20)
-        recent, _ = src.parse_jsonl_text(GAMES["keno"], text, since="2026-01-01")
-        self.assertEqual(len(recent), 3)
 
-    def test_bingo_with_replacement(self):
-        draws, bad = src.parse_jsonl_text(GAMES["bingo18"], _read("mirror_bingo18.jsonl"))
-        self.assertEqual(bad, 0)
-        self.assertEqual(draws[-1]["nums"], [3, 5, 2])  # giữ thứ tự, không sắp xếp
-        d = src.validate(GAMES["bingo18"], "1", "01/12/2026", [5, 5, 5])
-        self.assertEqual(d["nums"], [5, 5, 5])
+
+    def test_since_filter(self):
+        text = _read("mirror_power655.jsonl")
+        all_, _ = src.parse_jsonl_text(GAMES["power655"], text)
+        recent, _ = src.parse_jsonl_text(GAMES["power655"], text, since="2026-01-01")
+        self.assertGreater(len(all_), len(recent))
+        self.assertTrue(all(d["draw_date"] >= "2026-01-01" for d in recent))
 
     def test_bad_line_counted(self):
         text = '{"date":"2026-12-01","id":"1","result":[1,2,3]}\nnot json\n{"date":"2026-12-01","id":"2","result":[1,1,2,3,4,5]}\n'
@@ -145,11 +138,9 @@ class TestManualAndValidate(unittest.TestCase):
         with self.assertRaises(E):
             V(G["lotto535"], 1, "2026-12-01", [1, 2, 3, 4, 5], 13)
         with self.assertRaises(E):
-            V(G["keno"], 1, "2026-12-01", list(range(1, 20)))
-        with self.assertRaises(E):
-            V(G["bingo18"], 1, "2026-12-01", [0, 1, 2])
-        with self.assertRaises(E):
             V(G["max3d"], 1, "2026-12-01", [1000] + [1] * 19)
+        with self.assertRaises(E):
+            V(G["power655"], 1, "2026-12-01", [1, 2, 3, 4, 5])  # thiếu số
         self.assertEqual(V(G["power655"], "1431", "1/12/2026", [52, 13, 16, 38, 40, 49], 30)["nums"],
                          [13, 16, 38, 40, 49, 52])
 

@@ -1,15 +1,12 @@
-"""Kho kỳ Vietlott mới, giới hạn Keno/Bingo, lịch sử dự đoán (giữ bản đầu, đối chiếu, tóm tắt)."""
+"""Kho kỳ Vietlott mới và lịch sử dự đoán (giữ bản đầu, đối chiếu, tóm tắt)."""
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from xsxs import db
 from xsxs import vl_store as vs
-from xsxs.games import GAMES
-
 
 def _conn(tmp):
     return db.connect(Path(tmp) / "t.db")
@@ -32,21 +29,6 @@ class TestStore(unittest.TestCase):
         got = vs.get_draw(self.c, "power655", "01431")
         self.assertEqual(got["nums"], [13, 16, 38, 40, 49, 52])
         self.assertEqual(got["bonus"], 30)
-
-    def test_prune_relative_to_latest_data(self):
-        draws = [{"draw_id": str(1000 + i), "draw_date": f"2026-11-{i:02d}", "nums": [1, 2, 3]} for i in range(1, 31)]
-        vs.insert_many(self.c, "bingo18", draws, "t")
-        removed = vs.prune_fast(self.c, "bingo18", 14)
-        self.assertEqual(removed, 16)  # giữ 17/11 → 30/11 (14 ngày)
-        self.assertEqual(vs.draw_summary(self.c, "bingo18")["n"], 14)
-        self.assertEqual(vs.fast_cutoff("2026-11-30", 14), "2026-11-17")
-
-    def test_cap_setting(self):
-        self.assertEqual(vs.get_fast_cap_days(self.c), 60)
-        vs.set_fast_cap_days(self.c, 90)
-        self.assertEqual(vs.get_fast_cap_days(self.c), 90)
-        with self.assertRaises(ValueError):
-            vs.set_fast_cap_days(self.c, 7)
 
 
 class TestPredictionHistory(unittest.TestCase):
@@ -133,16 +115,19 @@ class TestPredictionHistory(unittest.TestCase):
         self.assertIn("Không quay", r["note"])
 
     def test_summary_vs_chance(self):
+        pred = ["01", "02", "03", "04", "05", "06"]
         for i in range(40):
             did = f"{2000 + i:05d}"
-            self._save(game="bingo18", target_draw=did, predicted=["2"], k=1, chance=91 / 216, model="bayes")
-            vs.insert_vl_draw(self.c, "bingo18", {"draw_id": did, "draw_date": "2026-12-01",
-                                                  "nums": [2, 3, 4] if i < 30 else [1, 3, 4]}, "t")
+            self._save(game="power655", target_draw=did, predicted=pred, k=6, chance=6 * 6 / 55, model="bayes")
+            # 30 kỳ trùng cả 6 số, 10 kỳ không trùng — vượt xa mức 0,65
+            nums = [1, 2, 3, 4, 5, 6] if i < 30 else [10, 11, 12, 13, 14, 15]
+            vs.insert_vl_draw(self.c, "power655", {"draw_id": did, "draw_date": "2026-12-01",
+                                                   "nums": nums, "bonus": 20}, "t")
         vs.reconcile_predictions(self.c)
-        s = vs.history_summary(self.c, game="bingo18")[0]
+        s = vs.history_summary(self.c, game="power655")[0]
         self.assertEqual(s["n"], 40)
-        self.assertAlmostEqual(s["avg_m"], 0.75)
-        self.assertAlmostEqual(s["avg_c"], 91 / 216)
+        self.assertAlmostEqual(s["avg_m"], 4.5)  # 30*6 / 40
+        self.assertAlmostEqual(s["avg_c"], 6 * 6 / 55)
         self.assertLess(s["p_value"], 0.001)
 
     def test_list_order_and_status(self):

@@ -2,7 +2,7 @@
 """Chụp giao diện v1.6 (mẫu, không phát hành): trò Vietlott mới, thẻ «Dự đoán kỳ tới», lịch sử dự đoán.
 
 Dùng một CSDL tạm riêng cho ảnh (không đụng data/xsxs-seed.db, không đụng CSDL người dùng):
-seed + lịch sử gói kèm + Keno/Bingo18 60 ngày từ file JSONL đã tải.
+seed Mega/miền Nam + lịch sử 6/55, 5/35, Max 3D, 3D Pro gói kèm ứng dụng.
 
 Ví dụ «đã trùng» trong Lịch sử dự đoán được tạo bằng tái hiện trung thực: tạm cất 3 kỳ cuối
 của mỗi trò, lưu dự đoán cho kỳ kế tiếp, rồi mới nạp kết quả thật và đối chiếu. Mô hình không
@@ -10,7 +10,6 @@ thấy kết quả trước khi dự đoán; các dòng này ghi chú «tái hi�
 """
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import sys
@@ -24,16 +23,13 @@ os.environ.setdefault("QT_QPA_FONTDIR", "/usr/share/fonts")
 OUT = ROOT / "screenshots-v1.6-mau"
 SEED = ROOT / "data" / "xsxs-seed.db"
 DB = Path("/tmp/xsxs-v16-mau.db")
-JSONL_DIR = Path(os.environ.get("XSXS_JSONL_DIR", "/tmp/vl-data"))
 REPLAY = 3
 NOTE = "tái hiện cho ảnh mẫu: dự đoán tạo trước khi nạp kết quả kỳ này"
 
 
 def build_db() -> None:
     from xsxs.db import connect
-    from xsxs.fetchers.vl_sources import parse_jsonl_text
     from xsxs.games import GAMES
-    from xsxs.vl_store import fast_cutoff, get_fast_cap_days, insert_many, prune_fast
     from xsxs.vl_update import fix_slots, import_bundled_seed
 
     for p in (DB, DB.with_suffix(".db-wal"), DB.with_suffix(".db-shm")):
@@ -42,13 +38,6 @@ def build_db() -> None:
     shutil.copy2(SEED, DB)
     conn = connect(DB)
     import_bundled_seed(conn)
-    cap = get_fast_cap_days(conn)
-    for g in ("keno", "bingo18"):
-        spec = GAMES[g]
-        text = (JSONL_DIR / spec.jsonl).read_text(encoding="utf-8")
-        draws, _ = parse_jsonl_text(spec, text, since=fast_cutoff("2026-12-01", cap))
-        insert_many(conn, g, draws, "github:vietvudanh/vietlott-data")
-        prune_fast(conn, g, cap)
     for g in GAMES:
         fix_slots(conn, g)
     conn.commit()
@@ -148,8 +137,7 @@ def shoot(app, win, w: int, h: int):
     win.resize(w, h)
     win._toast.hide()
     p = f"{w}"
-    names = {"power655": "power655", "lotto535": "lotto535", "max3d": "max3d", "max3dpro": "max3dpro",
-             "keno": "keno", "bingo18": "bingo18"}
+    names = {"power655": "power655", "lotto535": "lotto535", "max3d": "max3d", "max3dpro": "max3dpro"}
     for i, g in enumerate(GAME_ORDER):
         win.game.setCurrentIndex(2 + i)
         page = win.vl_page(g)
@@ -165,14 +153,14 @@ def shoot(app, win, w: int, h: int):
         app.processEvents()
         _scroll(page.currentWidget(), 0, app)
         grab(app, OUT / f"{p}-{i + 1:02d}-{names[g]}-thong-ke.png", win)
-        if g in ("keno", "max3d", "lotto535", "bingo18"):
+        if g in ("max3d", "lotto535"):
             _scroll(page.currentWidget(), 0.55, app)
             grab(app, OUT / f"{p}-{i + 1:02d}-{names[g]}-thong-ke-bieu-do.png", win)
-        if g in ("max3d", "keno"):
+        if g == "max3d":
             page.setCurrentIndex(0)
             app.processEvents()
             grab(app, OUT / f"{p}-{i + 1:02d}-{names[g]}-kiem-dinh.png", win)
-        if g in ("lotto535", "keno"):
+        if g == "lotto535":
             page.setCurrentIndex(3)
             app.processEvents()
             grab(app, OUT / f"{p}-{i + 1:02d}-{names[g]}-backtest.png", win)
@@ -181,10 +169,6 @@ def shoot(app, win, w: int, h: int):
             page.history.status_box.setCurrentIndex(1)  # đã có kết quả
             app.processEvents()
             grab(app, OUT / f"{p}-{i + 1:02d}-{names[g]}-lich-su-du-doan.png", win)
-        if g == "keno":
-            page.setCurrentIndex(5)
-            app.processEvents()
-            grab(app, OUT / f"{p}-{i + 1:02d}-{names[g]}-du-lieu-gioi-han.png", win)
     # Mega
     win.game.setCurrentIndex(0)
     win.tabs.setCurrentIndex(2)
@@ -222,14 +206,12 @@ def shoot(app, win, w: int, h: int):
     page.history.status_box.setCurrentIndex(0)
     page.history.reload()
     app.processEvents()
-    from PySide6.QtWidgets import QScrollArea
-    w = page.history.parentWidget()
-    while w is not None and not isinstance(w, QScrollArea):
-        w = w.parentWidget()
-    if w is not None:
-        w.verticalScrollBar().setValue(0)
-    app.processEvents()
+    _scroll(page, 0, app)
+    _scroll(page.currentWidget(), 0, app)
+    _scroll(page.history, 0, app)
     grab(app, OUT / f"{p}-24-lich-su-tat-ca-tro.png", win)
+    _scroll(page, 1.0, app)
+    _scroll(page.currentWidget(), 1.0, app)
     _scroll(page.history, 1.0, app)
     grab(app, OUT / f"{p}-25-lich-su-tat-ca-cuon.png", win)
     page.history.set_game("power655")

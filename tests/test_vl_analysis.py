@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 from xsxs import vl_analysis as va
-from xsxs.games import GAMES, bingo_total_probs, keno_hit_prob, next_draw_id, next_scheduled
+from xsxs.games import GAMES, next_draw_id, next_scheduled
 
 
 def _random_series(game: str, n: int, seed: int = 1):
@@ -29,12 +29,11 @@ class TestOdds(unittest.TestCase):
     def test_true_odds(self):
         self.assertEqual(math.comb(55, 6), 28_989_675)
         self.assertEqual(math.comb(35, 5) * 12, 3_895_584)
-        self.assertAlmostEqual(1 / keno_hit_prob(10, 10), 8_911_711, delta=1)
-        tp = bingo_total_probs()
-        self.assertAlmostEqual(sum(tp.values()), 1.0)
-        self.assertAlmostEqual(tp[3], 1 / 216)
-        self.assertAlmostEqual(GAMES["bingo18"].p_present, 91 / 216)
         self.assertAlmostEqual(GAMES["power655"].chance_matches, 6 * 6 / 55)
+        self.assertAlmostEqual(GAMES["lotto535"].chance_matches, 5 * 5 / 35)
+        # Max 3D: P(một bộ ba cố định có mặt trong 20 số) = 1 - 0.999^20
+        self.assertAlmostEqual(GAMES["max3d"].p_present, 1 - 0.999 ** 20)
+        self.assertAlmostEqual(GAMES["max3d"].chance_matches, 10 * (1 - 0.999 ** 20))
 
 
 class TestSchedule(unittest.TestCase):
@@ -53,20 +52,20 @@ class TestSchedule(unittest.TestCase):
 
 class TestChiSquare(unittest.TestCase):
     def test_without_replacement_correction(self):
-        s = _random_series("keno", 3000, seed=7)
+        s = _random_series("power655", 2000, seed=7)
         r = va.chi_square_counts(s)
-        # dữ liệu đều thật: χ² hiệu chỉnh ≈ df (không bị thổi phồng ~ ×0,75 như đa thức)
+        # dữ liệu đều thật: χ² hiệu chỉnh (N−1)/(N−k) ≈ df
         self.assertLess(abs(r["chi2"] - r["df"]) / r["df"], 0.35)
         self.assertGreater(r["p"], 0.001)
 
     def test_biased_detected(self):
-        s = _random_series("bingo18", 2000, seed=3)
+        s = _random_series("lotto535", 800, seed=3)
         biased = [list(v) for v in s.values]
-        for v in biased[:600]:
-            v[0] = 6
-        rows = [{"draw_id": s.ids[i], "draw_date": s.dates[i], "slot": None, "nums": biased[i], "bonus": None}
+        for v in biased[:400]:
+            v[0] = 1
+        rows = [{"draw_id": s.ids[i], "draw_date": s.dates[i], "slot": None, "nums": biased[i], "bonus": 1}
                 for i in range(s.n)]
-        r = va.chi_square_counts(va.series_from_draws(GAMES["bingo18"], rows))
+        r = va.chi_square_counts(va.series_from_draws(GAMES["lotto535"], rows))
         self.assertLess(r["p"], 1e-6)
 
 
@@ -93,17 +92,19 @@ class TestWalkForward(unittest.TestCase):
 
     def test_honest_line_and_p_label(self):
         self.assertEqual(va.p_label(0.047), "p = 0,047")
-        s = _random_series("bingo18", 400, seed=5)
+        s = _random_series("power655", 400, seed=5)
         a = va.analyze_series(s)
-        line = va.honest_line(va.bt_row(a, "bayes"), 1)
-        self.assertIn("có mặt", line)
-        self.assertIn("42,1%", line)
+        line = va.honest_line(va.bt_row(a, "bayes"), 6)
+        self.assertIn("trung bình trùng", line)
+        self.assertIn("0,65", line)
 
-    def test_next_target_fast_game(self):
-        s = _random_series("keno", 50)
+    def test_next_target(self):
+        s = _random_series("power655", 50)
+        # _random_series dates are synthetic; just check id + 1
         t = va.next_target(s)
         self.assertEqual(t.draw_id, "00051")
-        self.assertIsNone(t.date)
+        self.assertTrue(t.date)
+        self.assertEqual(t.time, "18:00")
 
 
 if __name__ == "__main__":

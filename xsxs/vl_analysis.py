@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from xsxs.games import GAMES, GameSpec, bingo_total_probs, next_draw_id, next_scheduled
+from xsxs.games import GAMES, GameSpec, next_draw_id, next_scheduled
 from xsxs.predict import binomial_sf
 from xsxs.stats_mega import chi2_sf, format_p, format_vn
 from xsxs.vl_store import load_draws
@@ -232,31 +232,6 @@ def _game_specific_tests(series: Series) -> list[TestRow]:
         p = chi2_sf(chi_tot, df_tot)
         out.append(TestRow("Chữ số từng hàng (trăm/chục/đơn vị)", f"χ² = {format_vn(chi_tot, 1)}, df = {df_tot}", p,
                            _verdict(p), "Mỗi hàng của bộ ba số phải đều 0–9."))
-    if spec.kind == "bingo":
-        tp = bingo_total_probs()
-        tot = np.array([sum(v) for v in series.values])
-        obs = np.array([(tot == s).sum() for s in range(3, 19)], dtype=float)
-        exp = np.array([tp[s] * n for s in range(3, 19)])
-        chi = float(((obs - exp) ** 2 / exp).sum())
-        p = chi2_sf(chi, 15)
-        out.append(TestRow("Phân bố tổng 3–18 đúng lý thuyết", f"χ² = {format_vn(chi, 1)}, df = 15", p, _verdict(p),
-                           "So với xác suất đúng của tổng 3 xúc xắc (ví dụ tổng 10 = 27/216)."))
-        trip = sum(1 for v in series.values if v[0] == v[1] == v[2])
-        e = n * 6 / 216
-        z = (trip - e) / math.sqrt(e * (1 - 6 / 216)) if e > 0 else 0.0
-        pt = _norm_sf2(z)
-        out.append(TestRow("Tần suất ba số trùng nhau", f"{trip} lần (kỳ vọng {format_vn(e, 1)})", pt, _verdict(pt),
-                           "Kết quả dạng 111, 222, … có xác suất 6/216 mỗi kỳ."))
-    if spec.kind == "keno":
-        big = np.array([sum(1 for v in vals if v > 40) for vals in series.values], dtype=float)
-        ev = np.array([sum(1 for v in vals if v % 2 == 0) for vals in series.values], dtype=float)
-        # siêu bội 80/40/20: TB 10, phương sai 20·0,5·0,5·60/79
-        var = 20 * 0.25 * 60 / 79
-        for name, arr in (("Số lớn (41–80) mỗi kỳ", big), ("Số chẵn mỗi kỳ", ev)):
-            z = (arr.mean() - 10) / math.sqrt(var / len(arr))
-            p = _norm_sf2(z)
-            out.append(TestRow(name, f"TB {format_vn(arr.mean(), 3)} (kỳ vọng 10), z = {format_vn(z, 2)}", p, _verdict(p),
-                               "Lớn/Nhỏ, Chẵn/Lẻ của Keno dựa trên đếm này."))
     return out
 
 
@@ -316,13 +291,6 @@ def pattern_stats(series: Series) -> dict:
                 dig[1, (v // 10) % 10] += 1
                 dig[2, v % 10] += 1
         out["digits"] = dig
-    if spec.kind == "bingo":
-        tp = bingo_total_probs()
-        tot = np.array([sum(v) for v in series.values]) if n else np.array([])
-        out["totals"] = [(s, int((tot == s).sum()), tp[s] * n) for s in range(3, 19)]
-        small = int((tot <= 9).sum())
-        draw = int(((tot == 10) | (tot == 11)).sum())
-        out["lhn"] = {"Nhỏ": small, "Hòa": draw, "Lớn": n - small - draw}
     if spec.bonus_n and spec.key == "lotto535":
         b = [x for x in series.bonus if x is not None]
         out["bonus_counts"] = np.bincount(np.asarray(b, dtype=np.int64) - 1, minlength=12) if b else np.zeros(12)
@@ -495,7 +463,7 @@ def predict_next(series: Series) -> dict[str, Prediction]:
     for key in keys:
         sc = st.scores(key)
         top = _top(sc, spec.k_pred)
-        syms = sorted(int(i) + spec.offset for i in top) if spec.kind in ("pick", "keno") else [int(i) + spec.offset for i in top]
+        syms = sorted(int(i) + spec.offset for i in top) if spec.kind == "pick" else [int(i) + spec.offset for i in top]
         bonus = int(_top(bst.scores(key), 1)[0]) + 1 if bst is not None else None
         out[key] = Prediction(key, MODEL_LABELS[key], syms, sc, bonus)
     return out
@@ -519,10 +487,6 @@ def next_target(series: Series) -> NextTarget | None:
     spec = series.spec
     last_id, last_date = series.ids[-1], series.dates[-1]
     nid = next_draw_id(last_id)
-    if spec.interval_min:
-        return NextTarget(nid, None, None, last_id, last_date,
-                          note=f"kỳ ngay sau #{last_id} ({spec.interval_min} phút/kỳ). Nguồn chậm vài giờ nên kỳ này có thể đã quay — "
-                               "mô hình vẫn chưa thấy kết quả, đối chiếu vẫn công bằng.")
     slot = None
     if len(spec.draw_times) > 1:
         slot = sum(1 for d in series.dates if d == last_date) - 1

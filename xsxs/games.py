@@ -23,17 +23,15 @@ def _grp(n: int) -> str:
 class GameSpec:
     key: str
     name: str
-    kind: str  # pick | 3d | keno | bingo
+    kind: str  # pick | 3d
     n_symbols: int  # số ký hiệu của chuỗi phân tích chính
     offset: int  # ký hiệu nhỏ nhất (1 cho 1–55, 0 cho 000–999)
-    k_draw: int  # số giá trị mỗi kỳ (6, 5, 20, 20, 3)
-    with_replacement: bool  # 3D, Bingo18: có thể lặp trong một kỳ
+    k_draw: int  # số giá trị mỗi kỳ (6, 5 hoặc 20)
+    with_replacement: bool  # 3D: cùng bộ ba số có thể lặp trong một kỳ
     k_pred: int  # số ký hiệu dự đoán mỗi kỳ
     jsonl: str  # tên file ở vietvudanh/vietlott-data/data/
     weekdays: tuple[int, ...] = ()  # Thứ 2 = 0
     draw_times: tuple[str, ...] = ()  # "18:00"
-    interval_min: int | None = None  # trò quay nhanh
-    fast: bool = False  # Keno, Bingo18: giới hạn lưu theo số ngày
     bonus_n: int | None = None  # 5/35: số đặc biệt 1–12; 6/55: số Power
     bonus_label: str = ""
     recency_halflife: float = 100.0
@@ -60,8 +58,6 @@ class GameSpec:
         return str(sym).zfill(self.labels_width)
 
     def schedule_text(self) -> str:
-        if self.interval_min:
-            return f"quay khoảng {self.interval_min} phút/kỳ trong ngày"
         names = ("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
         if len(self.weekdays) == 7:
             days = "hằng ngày"
@@ -126,43 +122,6 @@ def _odds_3dpro() -> tuple[tuple[str, str], ...]:
         ("Đặc biệt (2 số trùng 2 số Đặc biệt, đúng thứ tự)", "≈ 1 / 1.000.000"),
         ("Phụ Đặc biệt (đảo thứ tự)", "≈ 1 / 1.000.000"),
         ("Có ít nhất 1 số trong 20 số", "≈ 1 / 26"),
-    )
-
-
-def keno_hit_prob(spots: int, hits: int) -> float:
-    """Keno: chọn `spots` số, P(trùng đúng `hits` số) khi quay 20/80."""
-    return _c(20, hits) * _c(60, spots - hits) / _c(80, spots)
-
-
-def _odds_keno() -> tuple[tuple[str, str], ...]:
-    rows = []
-    for spots in (1, 2, 5, 8, 10):
-        p = keno_hit_prob(spots, spots)
-        rows.append((f"Bậc {spots}: trùng đủ {spots} số", f"1 / {_grp(round(1 / p))}"))
-    rows.append(("Bậc 10: trùng 0 số (cũng có thưởng)", f"1 / {format(1 / keno_hit_prob(10, 0), '.1f').replace('.', ',')}"))
-    rows.append(("Trung bình chọn 10 số trùng", "2,5 số"))
-    return tuple(rows)
-
-
-def bingo_total_probs() -> dict[int, float]:
-    out = {s: 0 for s in range(3, 19)}
-    for a in range(1, 7):
-        for b in range(1, 7):
-            for c in range(1, 7):
-                out[a + b + c] += 1
-    return {s: v / 216 for s, v in out.items()}
-
-
-def _odds_bingo() -> tuple[tuple[str, str], ...]:
-    tp = bingo_total_probs()
-    return (
-        ("Chọn 1 số: số đó có mặt", "91/216 ≈ 42,1%"),
-        ("Hai số trùng nhau (chọn trước)", "16/216 ≈ 7,4%"),
-        ("Ba số trùng bất kỳ", "6/216 ≈ 2,8%"),
-        ("Ba số trùng chính xác", "1/216 ≈ 0,46%"),
-        ("Tổng 3 hoặc 18", "1/216 mỗi tổng"),
-        ("Tổng 10 hoặc 11", f"27/216 = {format(tp[10] * 100, '.1f').replace('.', ',')}% mỗi tổng"),
-        ("Nhỏ (≤ 9) / Hòa (10–11) / Lớn (≥ 12)", "37,5% / 25% / 37,5%"),
     )
 
 
@@ -253,52 +212,9 @@ GAMES: dict[str, GameSpec] = {
         odds=_odds_3dpro(),
         sources_note="GitHub vietvudanh/vietlott-data (3d_pro.jsonl) — từ kỳ 00001 (14/09/2021).",
     ),
-    "keno": GameSpec(
-        key="keno",
-        name="Keno",
-        kind="keno",
-        n_symbols=80,
-        offset=1,
-        k_draw=20,
-        with_replacement=False,
-        k_pred=10,
-        jsonl="keno.jsonl",
-        interval_min=10,
-        fast=True,
-        recency_halflife=300.0,
-        min_hist=300,
-        rules=(
-            "Mỗi kỳ quay 20 số khác nhau từ 01 đến 80, khoảng 10 phút/kỳ (6:00–21:55).",
-            "Người chơi chọn 1–10 số (bậc 1–10); thưởng theo số trùng. Ở đây dự đoán 10 số (bậc 10).",
-        ),
-        odds=_odds_keno(),
-        sources_note="GitHub vietvudanh/vietlott-data (keno.jsonl): có từ 04/12/2022 nhưng thiếu nhiều kỳ cũ; các tháng gần đây đầy đủ.",
-    ),
-    "bingo18": GameSpec(
-        key="bingo18",
-        name="Bingo18",
-        kind="bingo",
-        n_symbols=6,
-        offset=1,
-        k_draw=3,
-        with_replacement=True,
-        k_pred=1,
-        jsonl="bingo18.jsonl",
-        interval_min=6,
-        fast=True,
-        recency_halflife=300.0,
-        min_hist=300,
-        labels_width=1,
-        rules=(
-            "Mỗi kỳ quay 3 số, mỗi số từ 1 đến 6 (như 3 xúc xắc), 6 phút/kỳ, 159 kỳ/ngày.",
-            "Cách chơi: chọn 1 số, hai/ba số trùng, tổng 3–18, Lớn/Hòa/Nhỏ. Ở đây dự đoán 1 số (cách «chọn số»).",
-        ),
-        odds=_odds_bingo(),
-        sources_note="GitHub vietvudanh/vietlott-data (bingo18.jsonl): từ 03/12/2024, thiếu khoảng 11% kỳ cũ; các tháng gần đây đầy đủ.",
-    ),
 }
 
-GAME_ORDER = ("power655", "lotto535", "max3d", "max3dpro", "keno", "bingo18")
+GAME_ORDER = ("power655", "lotto535", "max3d", "max3dpro")
 
 # Trò dùng trong lịch sử dự đoán (kể cả Mega và miền Nam)
 HISTORY_GAMES: dict[str, str] = {
@@ -307,9 +223,6 @@ HISTORY_GAMES: dict[str, str] = {
     "mn_lo2": "Miền Nam — lô 2 số GĐB",
     "mn_gdb6": "Miền Nam — GĐB 6 chữ số",
 }
-
-DEFAULT_FAST_CAP_DAYS = 60
-FAST_CAP_CHOICES = (14, 30, 60, 90, 180, 365)
 
 
 def next_scheduled(spec: GameSpec, last_date: str, last_slot: int | None = None) -> tuple[str, str]:

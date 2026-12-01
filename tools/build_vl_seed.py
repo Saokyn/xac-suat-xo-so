@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Tạo xsxs/seed_extra/vl_seed.json.gz — lịch sử 6/55, 5/35, Max 3D, Max 3D Pro gói kèm app.
 
-Nguồn: GitHub vietvudanh/vietlott-data. Keno/Bingo18 không gói (đổi từng phút).
+Nguồn: GitHub vietvudanh/vietlott-data.
 Chạy:  python tools/build_vl_seed.py [thư_mục_jsonl_đã_tải]
 """
 from __future__ import annotations

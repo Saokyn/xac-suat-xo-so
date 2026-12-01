@@ -1,22 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Cập nhật dữ liệu các trò Vietlott khác (6/55, 5/35, Max 3D, 3D Pro, Keno, Bingo18)."""
+"""Cập nhật dữ liệu các trò Vietlott khác (6/55, 5/35, Max 3D, 3D Pro)."""
 from __future__ import annotations
 
 import gzip
 import json
 import pkgutil
 import sqlite3
-from datetime import date
 
 from xsxs.fetchers import vl_sources as src
 from xsxs.games import GAME_ORDER, GAMES
 from xsxs.vl_store import (
     draw_summary,
-    fast_cutoff,
-    get_fast_cap_days,
     insert_many,
     last_draw,
-    prune_fast,
     reconcile_predictions,
 )
 
@@ -46,22 +42,17 @@ def _known_keys(conn, game: str) -> dict[tuple[str, int], str]:
 
 
 def update_game(conn: sqlite3.Connection, game: str) -> dict:
-    """Trả về {game, name, inserted, reports[], pruned, note}."""
+    """Trả về {game, name, inserted, reports[]}."""
     spec = GAMES[game]
     reports = []
     inserted = 0
-    cap = get_fast_cap_days(conn) if spec.fast else None
-    since = None
-    if spec.fast:
-        since = fast_cutoff(date.today().isoformat(), cap)
-
     if game in src.AJAXPRO:
         r = src.fetch_ajaxpro(spec)
         n = insert_many(conn, game, r["draws"], src.VIETLOTT_SOURCE) if r.get("ok") else 0
         inserted += n
         reports.append({**_strip(r), "inserted": n})
 
-    r = src.fetch_mirror(spec, since=since, cap_days=cap)
+    r = src.fetch_mirror(spec)
     n = insert_many(conn, game, r["draws"], src.MIRROR_SOURCE) if r.get("ok") else 0
     inserted += n
     reports.append({**_strip(r), "inserted": n})
@@ -81,9 +72,8 @@ def update_game(conn: sqlite3.Connection, game: str) -> dict:
         inserted += n
         reports.append({**_strip(r), "inserted": n})
 
-    pruned = prune_fast(conn, game, cap) if spec.fast else 0
     conn.commit()
-    return {"game": game, "name": spec.name, "inserted": inserted, "reports": reports, "pruned": pruned}
+    return {"game": game, "name": spec.name, "inserted": inserted, "reports": reports}
 
 
 def _strip(r: dict) -> dict:
@@ -97,7 +87,7 @@ def update_vietlott_games(conn: sqlite3.Connection, games=GAME_ORDER) -> dict:
             results.append(update_game(conn, g))
         except Exception as e:  # một trò lỗi không chặn trò khác
             results.append({"game": g, "name": GAMES[g].name, "inserted": 0, "reports": [
-                {"source": "cập nhật", "ok": False, "error": str(e)}], "pruned": 0})
+                {"source": "cập nhật", "ok": False, "error": str(e)}]})
     resolved = reconcile_predictions(conn)
     conn.commit()
     total = sum(r["inserted"] for r in results)
@@ -120,8 +110,6 @@ def details_text(results, resolved: int = 0) -> str:
         head = f"{r['name']}: +{r['inserted']} kỳ"
         if oks:
             head += " (" + ", ".join(x["source"] for x in oks) + ")"
-        if r.get("pruned"):
-            head += f", xoá {r['pruned']} kỳ cũ ngoài giới hạn ngày"
         if bad:
             head += "; " + "; ".join(f"{x['source']} không lấy được — {(x.get('error') or '').rstrip('.')}" for x in bad)
         if not oks:
@@ -135,10 +123,7 @@ def details_text(results, resolved: int = 0) -> str:
 # ---------------------------------------------------------------- dữ liệu kèm ứng dụng
 
 def import_bundled_seed(conn: sqlite3.Connection) -> int:
-    """Lần đầu: nạp lịch sử 6/55, 5/35, Max 3D, 3D Pro gói kèm ứng dụng (chạy offline được).
-
-    Keno/Bingo18 không gói kèm (đổi từng phút) — lấy khi bấm Cập nhật.
-    """
+    """Lần đầu: nạp lịch sử 6/55, 5/35, Max 3D, 3D Pro gói kèm ứng dụng (chạy offline được)."""
     try:
         raw = pkgutil.get_data("xsxs", SEED_RESOURCE)
     except (FileNotFoundError, OSError):

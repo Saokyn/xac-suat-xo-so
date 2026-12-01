@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Nguồn dữ liệu cho Power 6/55, Lotto 5/35, Max 3D (3D+), Max 3D Pro, Keno, Bingo18.
+"""Nguồn dữ liệu cho Power 6/55, Lotto 5/35, Max 3D (3D+), Max 3D Pro.
 
 Thứ tự thử:
 1. vietlott.vn AjaxPro (chỉ 6/55 và 5/35 — cùng kiểu bảng với Mega 6/45). Thường bị
    Cloudflare chặn từ máy không phải trình duyệt → bỏ qua nhẹ (soft), không báo lỗi.
 2. GitHub vietvudanh/vietlott-data (JSONL công khai, cập nhật vài lần mỗi ngày) — nguồn chính.
-   Keno/Bingo18 file ~14 MB: chỉ tải phần đuôi bằng HTTP Range theo số ngày giới hạn.
 3. ketquadientoan.com (6/55, 5/35) — danh sách gần đây, không in số kỳ (gán theo ngày).
 4. Nhập tay (dán văn bản hoặc dòng JSONL) — mọi trò.
 """
@@ -16,8 +15,8 @@ import logging
 import re
 from datetime import date
 
-from xsxs.fetchers.httputil import FetchError, http_get, http_get_range, http_post_raw
-from xsxs.games import GAMES, GameSpec
+from xsxs.fetchers.httputil import FetchError, http_get, http_post_raw
+from xsxs.games import GameSpec
 
 log = logging.getLogger("xsxs.vl_sources")
 
@@ -35,9 +34,6 @@ AJAXPRO = {
     "power655": ("Game655CompareWebPart", "23bbd667", 5, 18, "winning-number-655"),
     "lotto535": ("Game535CompareWebPart", "d0ea794f", 5, 35, "winning-number-535"),
 }
-
-# byte trung bình mỗi ngày trong JSONL (đo 12/2026) — để ước lượng đoạn đuôi cần tải
-BYTES_PER_DAY = {"keno": 119 * 154, "bingo18": 159 * 136}
 
 PRIZE_KEYS_3D = (
     ("Giải Đặc biệt", 2),
@@ -131,7 +127,7 @@ def parse_jsonl_record(spec: GameSpec, obj: dict) -> dict:
 
 
 def parse_jsonl_text(spec: GameSpec, text: str, since: str | None = None) -> tuple[list[dict], int]:
-    """Đọc nhiều dòng JSONL. since = ngày ISO tối thiểu (lọc Keno/Bingo theo giới hạn)."""
+    """Đọc nhiều dòng JSONL. since = ngày ISO tối thiểu (bỏ qua kỳ cũ hơn)."""
     draws, bad = [], 0
     for line in text.splitlines():
         line = line.strip()
@@ -153,46 +149,19 @@ def mirror_url(spec: GameSpec) -> str:
     return MIRROR_BASE + spec.jsonl
 
 
-def fetch_mirror(spec: GameSpec, since: str | None = None, cap_days: int | None = None) -> dict:
-    """Tải JSONL. Trò nhanh: chỉ đoạn đuôi đủ cho `cap_days` ngày (HTTP Range)."""
+def fetch_mirror(spec: GameSpec, since: str | None = None) -> dict:
+    """Tải toàn bộ JSONL của trò (các file còn lại đều nhỏ, dưới 300 KB)."""
     url = mirror_url(spec)
     try:
-        if spec.fast and cap_days:
-            text, note = _fetch_tail(url, spec, since, cap_days)
-        else:
-            _, body, _ = http_get(url, timeout=40)
-            text, note = body.decode("utf-8", "replace"), None
+        _, body, _ = http_get(url, timeout=40)
+        text = body.decode("utf-8", "replace")
     except FetchError as e:
         return {"ok": False, "source": MIRROR_SOURCE, "draws": [], "error": str(e), "note": None}
     draws, bad = parse_jsonl_text(spec, text, since=since)
     msg = f"Đọc {len(draws)} kỳ từ JSONL"
     if bad:
         msg += f", bỏ {bad} dòng lỗi"
-    if note:
-        msg += f" ({note})"
     return {"ok": bool(draws), "source": MIRROR_SOURCE, "draws": draws, "error": None if draws else "JSONL rỗng", "note": msg}
-
-
-def _fetch_tail(url: str, spec: GameSpec, since: str | None, cap_days: int) -> tuple[str, str]:
-    per_day = BYTES_PER_DAY.get(spec.key, 20000)
-    want = int((cap_days + 2) * per_day * 1.25)
-    status, probe, total = http_get_range(url, 0, 0)
-    if status == 200 or total is None:
-        return probe.decode("utf-8", "replace"), "server không hỗ trợ Range — tải cả file"
-    for _ in range(5):
-        start = max(0, total - want)
-        status, data, _ = http_get_range(url, start)
-        if status == 200:
-            return data.decode("utf-8", "replace"), "tải cả file"
-        text = data.decode("utf-8", "replace")
-        if start > 0:
-            text = text.split("\n", 1)[1] if "\n" in text else ""
-        first = re.search(r'"date"\s*:\s*"(\d{4}-\d{2}-\d{2})"', text)
-        if start == 0 or not since or (first and first.group(1) <= since):
-            kb = len(data) // 1024
-            return text, f"tải {kb:,} KB cuối file".replace(",", ".")
-        want *= 2
-    return text, "đoạn đuôi"
 
 
 # ---------------------------------------------------------------- ketquadientoan.com
@@ -329,8 +298,6 @@ MANUAL_HINTS = {
     "pick655": "Mỗi dòng: số kỳ, ngày (dd/mm/yyyy), 6 số 01–55, rồi số Power (tuỳ chọn).",
     "pick535": "Mỗi dòng: số kỳ, ngày (dd/mm/yyyy), 5 số 01–35, rồi số đặc biệt 01–12.",
     "3d": "Mỗi dòng: số kỳ, ngày, 20 bộ ba số theo thứ tự ĐB(2) Nhất(4) Nhì(6) Ba(8).",
-    "keno": "Mỗi dòng: số kỳ, ngày, 20 số khác nhau 01–80.",
-    "bingo": "Mỗi dòng: số kỳ, ngày, 3 số 1–6.",
 }
 
 MANUAL_EXAMPLES = {
@@ -338,8 +305,6 @@ MANUAL_EXAMPLES = {
     "lotto535": "01043, 02/12/2026, 03 08 15 22 31, 07",
     "max3d": "01166, 02/12/2026, 123 456 789 012 345 678 901 234 567 890 111 222 333 444 555 666 777 888 999 000",
     "max3dpro": "00813, 03/12/2026, 123 456 789 012 345 678 901 234 567 890 111 222 333 444 555 666 777 888 999 000",
-    "keno": "0304943, 01/12/2026, 1 4 9 12 17 22 25 30 33 38 41 46 50 55 59 63 67 71 75 80",
-    "bingo18": "0198782, 01/12/2026, 2 5 5",
 }
 
 

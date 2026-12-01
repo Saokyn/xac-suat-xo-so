@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Trang một trò Vietlott (6/55, 5/35, Max 3D/3D+, Max 3D Pro, Keno, Bingo18)."""
+"""Trang một trò Vietlott (6/55, 5/35, Max 3D/3D+, Max 3D Pro)."""
 from __future__ import annotations
 
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QComboBox,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -21,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from xsxs.db import connect
 from xsxs.fetchers.vl_sources import MANUAL_EXAMPLES, DrawError, manual_hint, parse_manual
-from xsxs.games import FAST_CAP_CHOICES, GAMES, bingo_total_probs
+from xsxs.games import GAMES
 from xsxs.stats_mega import format_p, format_vn
 from xsxs.vl_analysis import p_label
 from xsxs.ui.history import PredictionHistoryView
@@ -54,12 +53,9 @@ from xsxs.vl_analysis import (
 )
 from xsxs.vl_store import (
     draw_summary,
-    get_fast_cap_days,
     insert_many,
     load_draws,
-    prune_fast,
     reconcile_predictions,
-    set_fast_cap_days,
 )
 
 HONEST = (
@@ -99,8 +95,6 @@ def format_draw(spec, d: dict) -> str:
     txt = " ".join(spec.label(int(x)) for x in nums)
     if d.get("bonus") is not None:
         txt += f"  |  {spec.bonus_label}: {spec.label(int(d['bonus']))}"
-    if spec.kind == "bingo":
-        txt += f"   (tổng {sum(nums)})"
     return txt
 
 
@@ -267,22 +261,6 @@ class VietlottGamePage(QTabWidget):
         v.addWidget(self.data_head)
         self.data_info = note("")
         v.addWidget(self.data_info)
-        if self.spec.fast:
-            row = QHBoxLayout()
-            row.addWidget(QLabel("Giữ dữ liệu:"))
-            self.cap_box = QComboBox()
-            for d in FAST_CAP_CHOICES:
-                self.cap_box.addItem(f"{d} ngày gần nhất", d)
-            self.cap_box.currentIndexChanged.connect(self._on_cap)
-            row.addWidget(self.cap_box)
-            row.addStretch()
-            v.addLayout(row)
-            v.addWidget(note(
-                "Keno (~120 kỳ/ngày) và Bingo18 (159 kỳ/ngày) quay liên tục. Mặc định giữ 60 ngày "
-                "(~7.000 kỳ Keno, ~9.500 kỳ Bingo18): đủ để kiểm định lệch vài phần trăm, tải ~1–1,5 MB mỗi lần, "
-                "tính lại dưới 1 giây. Giới hạn áp dụng cho Keno và Bingo18; kỳ cũ hơn bị xoá khi cập nhật. "
-                "Tăng giới hạn rồi bấm Cập nhật để tải thêm. Nguồn có lỗ hổng ở dữ liệu cũ (Keno 2022–2025 thiếu khoảng một nửa số kỳ)."
-            ))
         self.data_table = mini_table(["Kỳ", "Ngày", "Kết quả", "Nguồn"], 12)
         h = self.data_table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.ResizeToContents)
@@ -438,19 +416,7 @@ class VietlottGamePage(QTabWidget):
             labels = [spec.label(i + spec.offset) for i in range(spec.n_symbols)]
             self.chart.set_data(list(counts), labels, e, caption=f"Số lần ra của từng số ({rng})")
             self.chart_legend.setText(legend)
-        if spec.kind == "bingo":
-            tp = bingo_total_probs()
-            tot = st["totals"]
-            self.chart2.set_data([c for _, c, _ in tot], [str(s_) for s_, _, _ in tot], [tp[s_] * n for s_, _, _ in tot],
-                                 caption="Tổng 3 số (3–18) so với xác suất đúng")
-            l = st["lhn"]
-            self.chart2_note.setText(
-                f"Nhỏ (≤ 9): {grp(l['Nhỏ'])} kỳ ({format_vn(100 * l['Nhỏ'] / max(n, 1), 1)}%, kỳ vọng 37,5%) · "
-                f"Hòa (10–11): {grp(l['Hòa'])} ({format_vn(100 * l['Hòa'] / max(n, 1), 1)}%, kỳ vọng 25%) · "
-                f"Lớn (≥ 12): {grp(l['Lớn'])} ({format_vn(100 * l['Lớn'] / max(n, 1), 1)}%, kỳ vọng 37,5%).")
-            self.chart2.setVisible(True)
-            self.chart2_note.setVisible(True)
-        elif spec.key == "lotto535" and "bonus_counts" in st:
+        if spec.key == "lotto535" and "bonus_counts" in st:
             bc = st["bonus_counts"]
             self.chart2.set_data(list(bc), [f"{i:02d}" for i in range(1, 13)], n / 12, caption="Số đặc biệt (01–12)")
             self.chart2_note.setText("Số đặc biệt quay riêng từ 12 số; kỳ vọng mỗi số 1/12 số kỳ.")
@@ -482,10 +448,6 @@ class VietlottGamePage(QTabWidget):
         if spec.kind == "3d":
             cap1 = "Số 1–5" if spec.key == "max3dpro" else "Số 1–5\n(3D: số 1; 3D+: số 1–2)"
             return [(cap1, labs[:5], "ball"), ("Số 6–10", labs[5:], "ball")]
-        if spec.kind == "keno":
-            return [("10 số (bậc 10)", labs[:5], "ball"), ("", labs[5:], "ball")]
-        if spec.kind == "bingo":
-            return [("Chọn 1 số (1–6)", labs, "ball")]
         return [("", labs, "ball")]
 
     def _fill_card(self, a: GameAnalysis):
@@ -565,14 +527,8 @@ class VietlottGamePage(QTabWidget):
         try:
             rows = load_draws(conn, self.game)
             s = draw_summary(conn, self.game)
-            cap = get_fast_cap_days(conn) if self.spec.fast else None
         finally:
             conn.close()
-        if self.spec.fast:
-            self.cap_box.blockSignals(True)
-            i = self.cap_box.findData(cap)
-            self.cap_box.setCurrentIndex(max(0, i))
-            self.cap_box.blockSignals(False)
         if s["n"]:
             span = s["last_id"] - s["first_id"] + 1 if s["first_id"] is not None else s["n"]
             miss = span - s["n"]
@@ -588,25 +544,6 @@ class VietlottGamePage(QTabWidget):
         show = list(reversed(rows))[:300]
         fill_table(self.data_table, [[r["draw_id"], vn_date(r["draw_date"]), format_draw(self.spec, r),
                                       r["source"].replace("github:", "GitHub ")] for r in show], 0)
-
-    def _on_cap(self):
-        days = self.cap_box.currentData()
-        conn = connect(self.db_path)
-        try:
-            set_fast_cap_days(conn, days)
-            pruned = 0
-            for g, sp in GAMES.items():
-                if sp.fast:
-                    pruned += prune_fast(conn, g, days)
-            conn.commit()
-        finally:
-            conn.close()
-        msg = f"Giữ {days} ngày gần nhất cho Keno và Bingo18."
-        if pruned:
-            msg += f" Đã xoá {grp(pruned)} kỳ cũ hơn."
-        msg += " Muốn có thêm ngày cũ: bấm «Cập nhật dữ liệu»."
-        QMessageBox.information(self, "Giới hạn dữ liệu", msg)
-        self.reload()
 
     def add_manual(self):
         text = self.paste.toPlainText()

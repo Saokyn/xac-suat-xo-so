@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 
-from xsxs.games import DEFAULT_FAST_CAP_DAYS, FAST_CAP_CHOICES, GAMES
+from xsxs.games import GAMES
 
 VL_SCHEMA = """
 CREATE TABLE IF NOT EXISTS vl_draw (
@@ -152,43 +152,6 @@ def get_draw(conn, game: str, draw_id: str) -> dict | None:
     if not r:
         return None
     return {"draw_id": r["draw_id"], "draw_date": r["draw_date"], "nums": json.loads(r["nums"]), "bonus": r["bonus"]}
-
-
-# ---------------------------------------------------------------- giới hạn Keno / Bingo18
-
-def get_fast_cap_days(conn) -> int:
-    r = conn.execute("SELECT value FROM meta WHERE key='vl_fast_cap_days'").fetchone()
-    try:
-        v = int(r["value"]) if r else DEFAULT_FAST_CAP_DAYS
-    except (TypeError, ValueError):
-        v = DEFAULT_FAST_CAP_DAYS
-    return v if v in FAST_CAP_CHOICES else DEFAULT_FAST_CAP_DAYS
-
-
-def set_fast_cap_days(conn, days: int) -> None:
-    if days not in FAST_CAP_CHOICES:
-        raise ValueError(f"Giới hạn phải là một trong {FAST_CAP_CHOICES}")
-    conn.execute(
-        "INSERT INTO meta(key, value) VALUES('vl_fast_cap_days', ?) "
-        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (str(days),),
-    )
-
-
-def prune_fast(conn, game: str, cap_days: int) -> int:
-    """Xoá kỳ cũ hơn (ngày mới nhất − cap_days). Mốc tính theo dữ liệu, không theo đồng hồ,
-    để máy để lâu không mở vẫn giữ được dữ liệu cũ."""
-    r = conn.execute("SELECT MAX(draw_date) AS d FROM vl_draw WHERE game=?", (game,)).fetchone()
-    if not r or not r["d"]:
-        return 0
-    cutoff = (date.fromisoformat(r["d"]) - timedelta(days=cap_days - 1)).isoformat()
-    cur = conn.execute("DELETE FROM vl_draw WHERE game=? AND draw_date < ?", (game, cutoff))
-    return cur.rowcount or 0
-
-
-def fast_cutoff(latest: str | None, cap_days: int) -> str:
-    base = date.fromisoformat(latest) if latest else date.today()
-    return (base - timedelta(days=cap_days - 1)).isoformat()
 
 
 # ---------------------------------------------------------------- lịch sử dự đoán
