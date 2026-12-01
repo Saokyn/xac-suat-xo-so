@@ -111,6 +111,7 @@ def update_mega(conn: sqlite3.Connection) -> dict:
                 {
                     "source": result.get("source") or name,
                     "ok": False,
+                    "soft": bool(result.get("soft")),
                     "error": result.get("error"),
                     "note": result.get("note"),
                     "inserted": 0,
@@ -150,30 +151,107 @@ def update_mega(conn: sqlite3.Connection) -> dict:
     set_meta(conn, "last_update_at", utc_now())
     set_meta(conn, "last_update_report", _format_report(reports, total_inserted, all_conflicts))
     conn.commit()
+    short = format_update_short(reports, total_inserted, all_conflicts)
+    details = format_update_details(reports, total_inserted, all_conflicts)
     return {
         "inserted": total_inserted,
         "reports": reports,
         "conflicts": all_conflicts,
-        "message": _format_report(reports, total_inserted, all_conflicts),
+        "message": short,
+        "short": short,
+        "details": details,
+        "all_failed": update_all_failed(reports, total_inserted, 0),
         "at": utc_now(),
     }
 
 
-def _format_report(reports, inserted, conflicts) -> str:
+def _end_punct(text: str) -> str:
+    text = (text or "").strip()
+    if not text:
+        return ""
+    if text[-1] in ".!?…":
+        return text
+    return text + "."
+
+
+def _source_line(r: dict) -> str:
+    name = r.get("source") or "nguồn"
+    if r.get("ok"):
+        extra = f", thêm {r.get('inserted', 0)}"
+        line = f"{name}: thành công{extra}"
+        note = (r.get("note") or "").strip()
+        src = name.lower()
+        if note and (src.startswith("xsmn") or "miền nam" in note.lower()) and note not in line:
+            # ghi chú miền Nam (vd. không có ngày thiếu) đáng hiện trong chi tiết
+            line = f"{line} — {note.rstrip('.')}"
+        return _end_punct(line)
+    err = (r.get("error") or r.get("note") or "không rõ").strip()
+    err = _end_punct(err)
+    if r.get("soft"):
+        return f"{name}: không lấy được — {err}"
+    return f"{name}: lỗi — {err}"
+
+
+def _mega_source_reports(reports) -> list:
+    """Ba nguồn Mega, loại dòng xsmn."""
+    out = []
+    for r in reports or []:
+        src = (r.get("source") or "").lower()
+        if src.startswith("xsmn") or src.startswith("miền nam") or src.startswith("mien nam"):
+            continue
+        out.append(r)
+    return out
+
+
+def format_update_short(reports, inserted, conflicts=None, mn_inserted=0, mn_message=None) -> str:
+    """Tóm tắt một dòng: «Không có kỳ mới · đã kiểm tra 3 nguồn» hoặc «Thêm 2 kỳ Mega»."""
+    parts: list[str] = []
+    if inserted:
+        parts.append(f"Thêm {inserted} kỳ Mega")
+    if mn_inserted:
+        parts.append(f"thêm {mn_inserted} ngày miền Nam")
+    if parts:
+        text = " · ".join(parts)
+        return text[0].upper() + text[1:] if text else text
+    n = len(_mega_source_reports(reports))
+    if n:
+        return f"Không có kỳ mới · đã kiểm tra {n} nguồn"
+    if mn_message and "không có ngày thiếu" in (mn_message or "").lower():
+        return "Không có kỳ mới · miền Nam đã đủ ngày"
+    return "Không có kỳ mới."
+
+
+def format_update_details(reports, inserted, conflicts=None, mn_message=None) -> str:
+    """Chi tiết từng nguồn — dùng cho tooltip / hộp thoại. Không thêm chấm kép."""
     parts = []
     if inserted:
-        parts.append(f"Đã thêm {inserted} kỳ mới.")
+        parts.append(_end_punct(f"Đã thêm {inserted} kỳ mới"))
     else:
         parts.append("Không có kỳ mới.")
-    for r in reports:
-        if r["ok"]:
-            extra = f", thêm {r.get('inserted', 0)}"
-            parts.append(f"{r['source']}: thành công{extra}.")
-        else:
-            parts.append(f"{r['source']}: lỗi — {r.get('error') or 'không rõ'}.")
+    for r in reports or []:
+        parts.append(_source_line(r))
+    if mn_message and not any(
+        (r.get("source") or "").lower().startswith("xsmn") for r in (reports or [])
+    ):
+        parts.append(_end_punct(mn_message))
     if conflicts:
         parts.append("Cảnh báo đối chiếu: " + " | ".join(conflicts[:5]))
-    return " ".join(parts)
+    return "\n".join(parts)
+
+
+def update_all_failed(reports, inserted: int = 0, mn_inserted: int = 0) -> bool:
+    """True chỉ khi mọi nguồn Mega đều thất bại (kể cả soft) và không thêm được gì."""
+    mega = _mega_source_reports(reports)
+    if inserted or mn_inserted:
+        return False
+    if not mega:
+        return False
+    return all(not r.get("ok") for r in mega)
+
+
+def _format_report(reports, inserted, conflicts) -> str:
+    """Bản tóm tắt ngắn (tương thích chỗ còn đọc message). Chi tiết: format_update_details."""
+    return format_update_short(reports, inserted, conflicts)
 
 
 def update_xsmn(conn: sqlite3.Connection) -> dict:
@@ -265,15 +343,35 @@ def update_xsmn(conn: sqlite3.Connection) -> dict:
 def update_all(conn: sqlite3.Connection) -> dict:
     mega = update_mega(conn)
     mn = update_xsmn(conn)
-    message = (mega.get("message") or "") + "  " + (mn.get("message") or "")
+    reports = (mega.get("reports") or []) + (mn.get("reports") or [])
+    mega_ins = mega.get("inserted") or 0
+    mn_ins = mn.get("inserted") or 0
+    conflicts = mega.get("conflicts") or []
+    short = format_update_short(
+        mega.get("reports") or [],
+        mega_ins,
+        conflicts,
+        mn_inserted=mn_ins,
+        mn_message=mn.get("message"),
+    )
+    details = format_update_details(
+        reports,
+        mega_ins,
+        conflicts,
+        mn_message=None,  # đã có dòng xsmn trong reports
+    )
+    all_failed = update_all_failed(reports, mega_ins, mn_ins)
     set_meta(conn, "last_update_at", utc_now())
-    set_meta(conn, "last_update_report", message)
+    set_meta(conn, "last_update_report", short)
     conn.commit()
     return {
-        "inserted": (mega.get("inserted") or 0) + (mn.get("inserted") or 0),
-        "reports": (mega.get("reports") or []) + (mn.get("reports") or []),
-        "conflicts": mega.get("conflicts") or [],
-        "message": message.strip(),
+        "inserted": mega_ins + mn_ins,
+        "reports": reports,
+        "conflicts": conflicts,
+        "message": short,
+        "short": short,
+        "details": details,
+        "all_failed": all_failed,
         "at": utc_now(),
         "mega": mega,
         "xsmn": mn,

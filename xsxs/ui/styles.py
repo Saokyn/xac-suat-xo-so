@@ -9,6 +9,7 @@ WARN_BG = "#F8F1E3"
 WARN_FG = "#5C4A1F"
 BAR = "#2C7A68"
 BAR_HILITE = "#C45C26"
+BAR_LOW = "#4A7A9B"
 DANGER = "#8A2F2F"
 
 STYLE = f"""
@@ -133,4 +134,75 @@ QProgressBar {{
     height: 16px;
 }}
 QProgressBar::chunk {{ background: {BAR}; border-radius: 3px; }}
+
+QWidget#compact-status {{
+    background: transparent;
+}}
+QLabel#status-line {{
+    color: #6B6A64;
+    font-size: 12px;
+}}
+QPushButton#info-chip {{
+    background: #E7F1ED;
+    color: #1F5C4D;
+    border: 1px solid #E4E2DC;
+    border-radius: 11px;
+    padding: 0px;
+    font-weight: 700;
+    font-size: 13px;
+    min-width: 22px;
+    max-width: 22px;
+    min-height: 22px;
+    max-height: 22px;
+}}
+QPushButton#info-chip:hover {{ background: #D5E8E1; }}
+QPushButton#warn-chip {{
+    background: #F8F1E3;
+    color: #5C4A1F;
+    border: 1px solid #E6D7B3;
+    border-radius: 11px;
+    padding: 0px;
+    font-weight: 700;
+    font-size: 13px;
+    min-width: 22px;
+    max-width: 22px;
+    min-height: 22px;
+    max-height: 22px;
+}}
+QFrame#stat-card {{
+    background: #FFFFFF;
+    border: 1px solid #E4E2DC;
+    border-radius: 10px;
+}}
+QLabel#stat-card-kicker {{
+    color: #6B6A64;
+    font-size: 11px;
+    font-weight: 600;
+}}
+QLabel#stat-card-value {{
+    font-size: 16px;
+    font-weight: 700;
+    color: #1F1F1C;
+}}
+QLabel#stat-card-detail {{
+    color: #6B6A64;
+    font-size: 12px;
+}}
+QLabel#chi-sentence {{
+    font-size: 13px;
+    color: #1F1F1C;
+}}
+QFrame#update-toast {{
+    background: #FFFFFF;
+    border: 1px solid #E4E2DC;
+    border-radius: 10px;
+}}
+QTabWidget#main-tabs::pane {{
+    background: #F6F5F2;
+    border: none;
+    top: 4px;
+}}
+QTabWidget#main-tabs QTabBar::tab {{
+    padding: 7px 11px;
+}}
 """

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -20,13 +21,16 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTabWidget,
     QTableView,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from xsxs import APPNAME, VERSION
-from xsxs.db import all_draws, connect, first_last, frequencies, insert_draw
+from xsxs.db import all_draws, connect, first_last, insert_draw
 from xsxs.paths import runtime_db_path, user_data_dir
+from xsxs.stats_mega import build_mega_stats, format_vn
 from xsxs.ui.chart import FrequencyChart
 from xsxs.ui.mien_nam import MienNamPage
 from xsxs.ui.software_update import SoftwareUpdateController
@@ -34,6 +38,7 @@ from xsxs.ui.styles import STYLE
 from xsxs.ui.oracle import OraclePage
 from xsxs.ui.predict import PredictPage
 from xsxs.ui.scrollpage import wrap_page_scroll
+from xsxs.ui.update_notice import UpdateNotice, UpdateToast
 from xsxs.updater import update_all, update_to_today
 from xsxs.validate import ValidationError, date_iso_to_vn, parse_manual_lines
 
@@ -155,13 +160,27 @@ class MainWindow(QMainWindow):
         root.setObjectName("root")
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(20, 16, 20, 14)
-        layout.setSpacing(12)
+        layout.setContentsMargins(16, 8, 16, 10)
+        layout.setSpacing(6)
 
-        layout.addLayout(self._build_header())
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 0, 0, 0)
+        status_row.setSpacing(8)
+        self.status = QLabel("Đang tải dữ liệu…")
+        self.status.setObjectName("status-line")
+        self.status.setWordWrap(False)
+        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.update_notice = UpdateNotice()
+        status_row.addWidget(self.status, 1)
+        status_row.addWidget(self.update_notice, 0)
+        layout.addLayout(status_row)
+
+        self._controls = self._build_controls()
 
         self.stack = QStackedWidget()
         self.tabs = QTabWidget()
+        self.tabs.setObjectName("main-tabs")
+        self.tabs.setDocumentMode(True)
         self.tabs.addTab(self._tab_placeholder(
             "Kiểm định ngẫu nhiên",
             "Chi-bình phương, runs test, tự tương quan.",
@@ -182,9 +201,13 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._on_mega_tab)
 
         self.mn_page = MienNamPage(self.db_path, self)
+        self.mn_page.setObjectName("main-tabs")
+        self.mn_page.setDocumentMode(True)
         self.stack.addWidget(self.tabs)
         self.stack.addWidget(self.mn_page)
         layout.addWidget(self.stack, 1)
+        self._place_controls()
+        self._toast = UpdateToast(root)
 
         warn = QFrame()
         warn.setObjectName("warn")
@@ -197,37 +220,35 @@ class MainWindow(QMainWindow):
 
         self.reload()
 
-    def _build_header(self):
-        header = QHBoxLayout()
-        title = QLabel(APPNAME)
-        title.setObjectName("title")
-        header.addWidget(title, 1, Qt.AlignVCenter)
-
-        right = QVBoxLayout()
-        controls = QHBoxLayout()
+    def _build_controls(self) -> QWidget:
+        """Bộ chọn trò và hai nút cập nhật — gắn góc phải hàng tab."""
+        w = QWidget()
+        w.setObjectName("header-controls")
+        controls = QHBoxLayout(w)
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(8)
         self.game = QComboBox()
         self.game.addItems(["Mega 6/45", "Miền Nam"])
-        self.game.setMinimumWidth(160)
-        self.game.setFixedHeight(34)
+        self.game.setMinimumWidth(150)
+        self.game.setFixedHeight(32)
         self.game.currentIndexChanged.connect(self._on_game)
         self.btn_update = QPushButton("Cập nhật dữ liệu")
-        self.btn_update.setFixedHeight(34)
+        self.btn_update.setFixedHeight(32)
         self.btn_update.clicked.connect(self.start_update)
         self.btn_update_today = QPushButton("Cập nhật dữ liệu đến hôm nay")
         self.btn_update_today.setObjectName("update")
-        self.btn_update_today.setFixedHeight(34)
+        self.btn_update_today.setFixedHeight(32)
         self.btn_update_today.clicked.connect(self.start_update_today)
         controls.addWidget(self.game)
         controls.addWidget(self.btn_update)
         controls.addWidget(self.btn_update_today)
-        right.addLayout(controls)
-        self.status = QLabel("Đang tải dữ liệu…")
-        self.status.setObjectName("subtitle")
-        self.status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.status.setWordWrap(True)
-        right.addWidget(self.status)
-        header.addLayout(right)
-        return header
+        return w
+
+    def _place_controls(self) -> None:
+        if getattr(self, "game", None) is not None and self.game.currentIndex() == 1:
+            self.mn_page.setCornerWidget(self._controls, Qt.TopRightCorner)
+        else:
+            self.tabs.setCornerWidget(self._controls, Qt.TopRightCorner)
 
 
     def _build_menu(self):
@@ -251,44 +272,140 @@ class MainWindow(QMainWindow):
         sb = self.statusBar()
         sb.showMessage(text, 20000)
 
-    def _tab_stats(self):
+    def _stat_card(self, kicker: str) -> tuple[QFrame, QLabel, QLabel]:
+        card = QFrame()
+        card.setObjectName("stat-card")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(2)
+        k = QLabel(kicker)
+        k.setObjectName("stat-card-kicker")
+        val = QLabel("—")
+        val.setObjectName("stat-card-value")
+        val.setWordWrap(True)
+        det = QLabel("")
+        det.setObjectName("stat-card-detail")
+        det.setWordWrap(True)
+        lay.addWidget(k)
+        lay.addWidget(val)
+        lay.addWidget(det)
+        return card, val, det
 
+    def _mini_table(self, headers: list[str]) -> QTableWidget:
+        tbl = QTableWidget(0, len(headers))
+        tbl.setHorizontalHeaderLabels(headers)
+        tbl.verticalHeader().setVisible(False)
+        tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        tbl.setSelectionMode(QAbstractItemView.NoSelection)
+        tbl.setShowGrid(True)
+        tbl.setAlternatingRowColors(True)
+        tbl.horizontalHeader().setStretchLastSection(True)
+        tbl.verticalHeader().setDefaultSectionSize(24)
+        tbl.setMinimumHeight(32 + 24 * 8)
+        return tbl
+
+    def _tab_stats(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        v.setContentsMargins(0, 8, 0, 0)
+        v.setContentsMargins(0, 8, 0, 8)
+        v.setSpacing(10)
+
+        self.stats_honesty = QLabel(DISCLAIMER)
+        self.stats_honesty.setObjectName("subtitle")
+        self.stats_honesty.setWordWrap(True)
+        v.addWidget(self.stats_honesty)
+
+        self.chi_sentence = QLabel("")
+        self.chi_sentence.setObjectName("chi-sentence")
+        self.chi_sentence.setWordWrap(True)
+        v.addWidget(self.chi_sentence)
+
         top = QHBoxLayout()
         self.stats_head = QLabel("Tần suất 45 số")
         self.stats_head.setStyleSheet("font-weight: 600; font-size: 14px;")
         top.addWidget(self.stats_head, 1)
-        rng = QHBoxLayout()
         self.range_group = QButtonGroup(self)
-        for label, val in (("Toàn bộ", None), ("100 kỳ gần nhất", 100), ("500 kỳ gần nhất", 500)):
+        for label, val in (("Toàn bộ", None), ("100 kỳ", 100), ("500 kỳ", 500)):
             rb = QRadioButton(label)
             if val is None:
                 rb.setChecked(True)
             self.range_group.addButton(rb)
             rb.toggled.connect(lambda checked, value=val: checked and self._set_range(value))
-            rng.addWidget(rb)
-        top.addLayout(rng)
+            top.addWidget(rb)
+        top.addSpacing(8)
+        top.addWidget(QLabel("Sắp xếp:"))
+        self.sort_box = QComboBox()
+        self.sort_box.addItem("Theo số 01–45", "number")
+        self.sort_box.addItem("Theo tần suất (cao → thấp)", "freq")
+        self.sort_box.setFixedHeight(28)
+        self.sort_box.currentIndexChanged.connect(self._set_sort)
+        top.addWidget(self.sort_box)
         v.addLayout(top)
+
         self.stats_sub = QLabel("")
         self.stats_sub.setObjectName("subtitle")
         self.stats_sub.setWordWrap(True)
         v.addWidget(self.stats_sub)
-        card = QFrame()
-        card.setObjectName("card")
-        cl = QVBoxLayout(card)
+
+        self.card_grid = QGridLayout()
+        self.card_grid.setSpacing(8)
+        self._card_most, self.card_most_v, self.card_most_d = self._stat_card("Nhiều nhất")
+        self._card_least, self.card_least_v, self.card_least_d = self._stat_card("Ít nhất")
+        self._card_latest, self.card_latest_v, self.card_latest_d = self._stat_card("Kỳ mới nhất")
+        self._card_gap, self.card_gap_v, self.card_gap_d = self._stat_card("Vắng lâu nhất")
+        self._card_hot, self.card_hot_v, self.card_hot_d = self._stat_card("Nóng nhất 100 kỳ gần")
+        self._card_cold, self.card_cold_v, self.card_cold_d = self._stat_card("Lạnh nhất 100 kỳ gần")
+        for i, c in enumerate(
+            (self._card_most, self._card_least, self._card_latest, self._card_gap, self._card_hot, self._card_cold)
+        ):
+            self.card_grid.addWidget(c, i // 3, i % 3)
+        v.addLayout(self.card_grid)
+
+        chart_card = QFrame()
+        chart_card.setObjectName("card")
+        cl = QVBoxLayout(chart_card)
         cl.setContentsMargins(12, 8, 12, 8)
         self.chart = FrequencyChart()
+        self.chart.set_color_mode("expected")
+        self.chart.setMinimumHeight(360)
         cl.addWidget(self.chart)
-        v.addWidget(card, 0)
-        legend = QLabel(
-            "Cột xanh: tần suất từng số 01–45. Cam: số xuất hiện nhiều nhất hoặc ít nhất trong phạm vi đang chọn. "
-            "Đường nét đứt: kỳ vọng nếu mọi số đều nhau."
+        v.addWidget(chart_card, 0)
+        self.chart_legend = QLabel(
+            "Màu cam: cao hơn kỳ vọng đều. Xanh xám: thấp hơn kỳ vọng. "
+            "Xanh đậm: sát mức đều. Đường nét đứt: kỳ vọng nếu mọi số xuất hiện như nhau."
         )
-        legend.setObjectName("subtitle")
-        legend.setWordWrap(True)
-        v.addWidget(legend)
+        self.chart_legend.setObjectName("subtitle")
+        self.chart_legend.setWordWrap(True)
+        v.addWidget(self.chart_legend)
+
+        gap_h = QLabel("Kỳ chưa về")
+        gap_h.setStyleSheet("font-weight: 600; font-size: 14px;")
+        v.addWidget(gap_h)
+        self.gap_intro = QLabel("")
+        self.gap_intro.setObjectName("subtitle")
+        self.gap_intro.setWordWrap(True)
+        v.addWidget(self.gap_intro)
+        self.gap_table = self._mini_table(["Số", "Kỳ chưa về", "Lần cuối"])
+        self.gap_table.setColumnWidth(0, 70)
+        self.gap_table.setColumnWidth(1, 110)
+        v.addWidget(self.gap_table)
+
+        combo_row = QHBoxLayout()
+        left = QVBoxLayout()
+        ph = QLabel("Cặp xuất hiện nhiều nhất")
+        ph.setStyleSheet("font-weight: 600; font-size: 14px;")
+        left.addWidget(ph)
+        self.pair_table = self._mini_table(["Cặp", "Số kỳ"])
+        left.addWidget(self.pair_table)
+        right = QVBoxLayout()
+        th = QLabel("Bộ ba xuất hiện nhiều nhất")
+        th.setStyleSheet("font-weight: 600; font-size: 14px;")
+        right.addWidget(th)
+        self.triple_table = self._mini_table(["Bộ ba", "Số kỳ"])
+        right.addWidget(self.triple_table)
+        combo_row.addLayout(left, 1)
+        combo_row.addLayout(right, 1)
+        v.addLayout(combo_row)
         return wrap_page_scroll(w)
 
     def _tab_data(self):
@@ -358,6 +475,7 @@ class MainWindow(QMainWindow):
 
     def _on_game(self, idx: int):
         self.stack.setCurrentIndex(1 if idx == 1 else 0)
+        self._place_controls()
         self._refresh_header()
 
     def _set_range(self, value):
@@ -389,7 +507,9 @@ class MainWindow(QMainWindow):
                     f"Mega 6/45, {n:,} kỳ ({span}). ".replace(",", ".")
                     + "Nguồn lịch sử: ketquadientoan.com (00001–00197) và GitHub vietvudanh (00198 trở đi)."
                 )
-                self.data_head.setText(f"Dữ liệu đã lưu (Mega 6/45) — {n:,} kỳ, mới nhất trên".replace(",", "."))
+                self.data_head.setText(
+                    f"Dữ liệu đã lưu (Mega 6/45) — {n:,} kỳ, mới nhất {date_iso_to_vn(last['draw_date'])}".replace(",", ".")
+                )
             else:
                 self._mega_status = "Chưa có dữ liệu. Bấm Cập nhật hoặc nhập tay."
                 self.status.setText(self._mega_status)
@@ -409,19 +529,139 @@ class MainWindow(QMainWindow):
         if getattr(self, "_mega_status", None):
             self.status.setText(self._mega_status)
 
+    def _set_sort(self, _idx=None):
+        if hasattr(self, "chart"):
+            mode = self.sort_box.currentData() if hasattr(self, "sort_box") else "number"
+            self.chart.set_sort_mode(mode or "number")
+
+    def _fill_combo_table(self, table: QTableWidget, rows) -> None:
+        table.setRowCount(len(rows))
+        for i, (comb, cnt) in enumerate(rows):
+            label = "–".join(f"{n:02d}" for n in comb)
+            a = QTableWidgetItem(label)
+            a.setTextAlignment(Qt.AlignCenter)
+            b = QTableWidgetItem(f"{cnt:,}".replace(",", "."))
+            b.setTextAlignment(Qt.AlignCenter)
+            table.setItem(i, 0, a)
+            table.setItem(i, 1, b)
+
+    def _card_freq(self, value_lbl: QLabel, detail_lbl: QLabel, info, expected, kicker_extra=""):
+        if not info or not info.get("number"):
+            value_lbl.setText("—")
+            detail_lbl.setText("")
+            return
+        n = info["number"]
+        tied = info.get("tied") or [n]
+        if len(tied) > 1:
+            nums = ", ".join(f"{x:02d}" for x in tied[:6])
+            if len(tied) > 6:
+                nums += "…"
+            value_lbl.setText(nums)
+        else:
+            value_lbl.setText(f"{n:02d}")
+        delta = info["delta"]
+        sign = "+" if delta >= 0 else "−"
+        detail_lbl.setText(
+            f"{info['count']} lần · {sign}{format_vn(abs(delta), 1)} so với kỳ vọng {format_vn(expected, 1)}"
+        )
+
     def _refresh_chart(self, conn=None):
         own = conn is None
         if own:
             conn = self._conn()
         try:
-            counts, n = frequencies(conn, last_n=self._range)
-            self.chart.set_data(counts, n)
-            label = "toàn bộ lịch sử" if not self._range else f"{n} kỳ gần nhất"
-            first, last = first_last(conn)
+            st = build_mega_stats(conn, last_n=self._range)
+            self.chart.set_data(st["counts"], st["n"])
+            self.chart.set_color_mode("expected")
+            self._set_sort()
+            label = "toàn bộ lịch sử" if not self._range else f"{st['n']} kỳ gần nhất"
             self.stats_head.setText(f"Tần suất 45 số — {label}")
+            first, last = st["first"], st["last"]
+            if last:
+                span = ""
+                if first:
+                    span = f"{date_iso_to_vn(first['draw_date'])} → {date_iso_to_vn(last['draw_date'])}"
+                exp = format_vn(st["expected"], 1)
+                mn, mx = (min(st["counts"]) if st["counts"] else 0), (max(st["counts"]) if st["counts"] else 0)
+                self.stats_sub.setText(
+                    f"{st['n']:,} kỳ".replace(",", ".")
+                    + (f" · {span}" if span else "")
+                    + f" · kỳ vọng đều {exp} · thấp nhất {mn} · cao nhất {mx}."
+                )
+                self.chi_sentence.setText(st["chi"]["sentence"])
+                self._card_freq(self.card_most_v, self.card_most_d, st["most"], st["expected"])
+                self._card_freq(self.card_least_v, self.card_least_d, st["least"], st["expected"])
+                nums = "  ".join(f"{x:02d}" for x in st["latest_numbers"])
+                self.card_latest_v.setText(nums or "—")
+                self.card_latest_d.setText(
+                    f"Kỳ {last['draw_id']} · {date_iso_to_vn(last['draw_date'])}"
+                )
+                if st["gaps"]:
+                    top = st["gaps"][0]
+                    more = [g for g in st["gaps"] if g["gap"] == top["gap"]]
+                    if len(more) > 1:
+                        self.card_gap_v.setText(", ".join(f"{g['number']:02d}" for g in more[:4]) + ("…" if len(more) > 4 else ""))
+                    else:
+                        self.card_gap_v.setText(f"{top['number']:02d}")
+                    last_s = (
+                        f"lần cuối {date_iso_to_vn(top['last_date'])} (kỳ {top['last_id']})"
+                        if top.get("last_date")
+                        else "chưa từng về trong dữ liệu đang xét"
+                    )
+                    self.card_gap_d.setText(f"{top['gap']} kỳ chưa về · {last_s}")
+                if st.get("hot100"):
+                    self._card_freq(self.card_hot_v, self.card_hot_d, st["hot100"], st["expected100"])
+                    self._card_freq(self.card_cold_v, self.card_cold_d, st["cold100"], st["expected100"])
+                self.gap_intro.setText(
+                    "Số kỳ liên tiếp (kể từ kỳ mới nhất) mà con số chưa xuất hiện. 0 = vừa về ở kỳ gần nhất."
+                )
+                show_gaps = st["gaps"][:12]
+                self.gap_table.setRowCount(len(show_gaps))
+                for i, g in enumerate(show_gaps):
+                    a = QTableWidgetItem(f"{g['number']:02d}")
+                    a.setTextAlignment(Qt.AlignCenter)
+                    b = QTableWidgetItem(str(g["gap"]))
+                    b.setTextAlignment(Qt.AlignCenter)
+                    last_txt = (
+                        f"{date_iso_to_vn(g['last_date'])} · kỳ {g['last_id']}"
+                        if g.get("last_date")
+                        else "—"
+                    )
+                    c = QTableWidgetItem(last_txt)
+                    c.setTextAlignment(Qt.AlignCenter)
+                    self.gap_table.setItem(i, 0, a)
+                    self.gap_table.setItem(i, 1, b)
+                    self.gap_table.setItem(i, 2, c)
+                self._fill_combo_table(self.pair_table, st["pairs"])
+                self._fill_combo_table(self.triple_table, st["triples"])
+            else:
+                self.chi_sentence.setText("")
+                self.stats_sub.setText(f"CSDL: {self.db_path}")
         finally:
             if own:
                 conn.close()
+
+    def _notice_level(self, result: dict) -> str:
+        if result.get("all_failed"):
+            return "error"
+        for r in result.get("reports") or []:
+            if not r.get("ok"):
+                return "warn"
+        return "ok"
+
+    def _show_update_result(self, result: dict, title: str = "Cập nhật dữ liệu") -> None:
+        short = result.get("short") or result.get("message") or "Đã xong."
+        details = result.get("details") or result.get("message") or short
+        level = self._notice_level(result)
+        if hasattr(self, "update_notice"):
+            self.update_notice.set_report(short, details, level)
+        silent = getattr(self, "_silent_update", False)
+        if result.get("all_failed"):
+            if not silent:
+                QMessageBox.warning(self, title, details)
+            return
+        if not silent and hasattr(self, "_toast"):
+            self._toast.popup(short)
 
     def start_update(self, silent: bool = False):
         if self._worker and self._worker.isRunning():
@@ -444,12 +684,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "btn_update_today"):
             self.btn_update_today.setEnabled(True)
         self.reload()
-        # ghép thông báo vào status
-        msg = result.get("message") or "Đã xong."
-        cur = self.status.text()
-        self.status.setText(cur + "   ·   " + msg)
-        if not getattr(self, "_silent_update", False):
-            QMessageBox.information(self, "Cập nhật dữ liệu", msg)
+        self._show_update_result(result, title="Cập nhật dữ liệu")
         self._worker = None
 
     def _on_update_fail(self, err: str):
@@ -459,9 +694,10 @@ class MainWindow(QMainWindow):
             self.btn_update_today.setEnabled(True)
         self.reload()
         msg = f"Cập nhật gặp lỗi, vẫn dùng dữ liệu cũ. {err}"
-        self.status.setText(self.status.text() + "   ·   " + msg)
-        if not getattr(self, "_silent_update", False):
-            QMessageBox.warning(self, "Cập nhật dữ liệu", msg)
+        self._show_update_result(
+            {"short": "Cập nhật không thành công", "details": msg, "all_failed": True},
+            title="Cập nhật dữ liệu",
+        )
         self._worker = None
 
 
@@ -503,17 +739,28 @@ class MainWindow(QMainWindow):
         self.reload()
         if hasattr(self, "predict_page"):
             self.predict_page._bundle = None
-        msg = result.get("message") or "Đã xong."
-        self.status.setText(msg)
-        QMessageBox.information(self, "Cập nhật dữ liệu đến hôm nay", msg)
+        short = result.get("short") or result.get("message") or "Đã xong."
+        details = result.get("details") or result.get("message") or short
+        errs = result.get("errors") or []
+        if errs:
+            details = details + "\n" + " | ".join(errs[:5])
+        all_failed = bool(result.get("all_failed")) or (
+            not result.get("complete", True) and not result.get("inserted") and bool(errs)
+        )
+        self._show_update_result(
+            {"short": short, "details": details, "all_failed": all_failed, "reports": result.get("reports")},
+            title="Cập nhật dữ liệu đến hôm nay",
+        )
         self._worker = None
 
     def _on_today_fail(self, err: str):
         self._set_update_buttons(True, today_text="Cập nhật dữ liệu đến hôm nay")
         self.reload()
         msg = f"Không hoàn tất cập nhật đến hôm nay. {err}"
-        self.status.setText(msg)
-        QMessageBox.warning(self, "Cập nhật dữ liệu đến hôm nay", msg)
+        self._show_update_result(
+            {"short": "Cập nhật không thành công", "details": msg, "all_failed": True},
+            title="Cập nhật dữ liệu đến hôm nay",
+        )
         self._worker = None
 
     def add_manual(self):

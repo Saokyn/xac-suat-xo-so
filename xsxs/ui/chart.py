@@ -5,7 +5,7 @@ from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from xsxs.ui.styles import BAR, BAR_HILITE, CARD, LINE, MUTED
+from xsxs.ui.styles import BAR, BAR_HILITE, BAR_LOW, CARD, LINE, MUTED
 
 
 class FrequencyChart(QWidget):
@@ -17,6 +17,8 @@ class FrequencyChart(QWidget):
         self.mode = "mega"  # mega | loto
         self.caption = ""
         self.unit = "count"  # count | prob
+        self.color_mode = "minmax"  # minmax | expected
+        self.sort_mode = "number"  # number | freq
         self.setMinimumHeight(340)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setStyleSheet(f"background:{CARD};")
@@ -57,6 +59,14 @@ class FrequencyChart(QWidget):
         self.caption = caption or "xác suất (%)"
         self.update()
 
+    def set_color_mode(self, mode: str) -> None:
+        self.color_mode = mode if mode in ("minmax", "expected") else "minmax"
+        self.update()
+
+    def set_sort_mode(self, mode: str) -> None:
+        self.sort_mode = mode if mode in ("number", "freq") else "number"
+        self.update()
+
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -95,29 +105,46 @@ class FrequencyChart(QWidget):
             p.setPen(pen)
             p.drawLine(int(chart.left()), int(ye), int(chart.right()), int(ye))
 
+        # thứ tự vẽ: theo số (mặc định) hoặc theo tần suất giảm dần
+        labels = list(range(n))
+        if getattr(self, "sort_mode", "number") == "freq" and self.mode != "loto":
+            labels = sorted(range(n), key=lambda i: (-values[i], i))
+
         slot = chart.width() / float(n)
         bar_w = max(3.0, slot * (0.72 if n >= 80 else 0.62))
-        for i, val in enumerate(values):
-            x = chart.left() + i * slot + (slot - bar_w) / 2
+        color_mode = getattr(self, "color_mode", "minmax")
+        for pos, i in enumerate(labels):
+            val = values[i]
+            x = chart.left() + pos * slot + (slot - bar_w) / 2
             bh = (val - y_min) / (y_max - y_min) * chart.height() if y_max > y_min else 0
             y = chart.bottom() - bh
-            color = QColor(BAR_HILITE) if val == vmax or (val == vmin and vmax != vmin) else QColor(BAR)
+            if color_mode == "expected" and expected > 0:
+                if val > expected + 0.25:
+                    color = QColor(BAR_HILITE)
+                elif val < expected - 0.25:
+                    color = QColor(BAR_LOW)
+                else:
+                    color = QColor(BAR)
+            else:
+                color = QColor(BAR_HILITE) if val == vmax or (val == vmin and vmax != vmin) else QColor(BAR)
             p.setBrush(color)
             p.setPen(Qt.NoPen)
             p.drawRoundedRect(QRectF(x, y, bar_w, max(0, bh)), 1 if n >= 80 else 2, 1 if n >= 80 else 2)
 
         p.setPen(QColor(MUTED))
-        p.setFont(QFont("Noto Sans", 8))
+        p.setFont(QFont("Noto Sans", 7 if getattr(self, "sort_mode", "number") == "freq" and self.mode != "loto" else 8))
         if self.mode == "loto":
             for i in range(0, 100):
                 if i == 0 or i % 10 == 0:
                     cx = chart.left() + (i + 0.5) * slot
                     p.drawText(QRect(int(cx) - 12, chart.bottom() + 4, 24, 16), Qt.AlignHCenter, f"{i:02d}")
         else:
-            for i in range(1, n + 1):
-                if i == 1 or i % 5 == 0:
-                    cx = chart.left() + (i - 0.5) * slot
-                    p.drawText(QRect(int(cx) - 12, chart.bottom() + 4, 24, 16), Qt.AlignHCenter, str(i))
+            freq_sort = getattr(self, "sort_mode", "number") == "freq"
+            for pos, i in enumerate(labels):
+                num = i + 1
+                if freq_sort or num == 1 or num % 5 == 0:
+                    cx = chart.left() + (pos + 0.5) * slot
+                    p.drawText(QRect(int(cx) - 10, chart.bottom() + 4, 20, 16), Qt.AlignHCenter, str(num))
 
         exp_s = f"{expected:.1f}" if expected else "—"
         p.drawText(

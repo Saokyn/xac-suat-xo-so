@@ -34,6 +34,7 @@ from xsxs.db import (
     xsmn_stations,
     xsmn_summary,
 )
+from xsxs.stats_mega import chi_square_uniform
 from xsxs.ui.chart import FrequencyChart
 from xsxs.ui.oracle import OraclePage
 from xsxs.ui.predict import PredictPage
@@ -170,6 +171,10 @@ class MienNamPage(QTabWidget):
         self.stats_sub.setObjectName("subtitle")
         self.stats_sub.setWordWrap(True)
         v.addWidget(self.stats_sub)
+        self.chi_sentence = QLabel("")
+        self.chi_sentence.setObjectName("chi-sentence")
+        self.chi_sentence.setWordWrap(True)
+        v.addWidget(self.chi_sentence)
 
         filters = QHBoxLayout()
         filters.addWidget(QLabel("Đài:"))
@@ -206,8 +211,8 @@ class MienNamPage(QTabWidget):
         cl.addWidget(self.chart)
         v.addWidget(card, 0)
         legend = QLabel(
-            "Mỗi cột là một lô tô 00–99 (2 số cuối của giải). Cam: xuất hiện nhiều nhất hoặc ít nhất. "
-            "Đường nét đứt: kỳ vọng nếu mọi lô đều nhau."
+            "Màu cam: cao hơn kỳ vọng đều. Xanh xám: thấp hơn kỳ vọng. "
+            "Xanh đậm: sát mức đều. Đường nét đứt: kỳ vọng nếu mọi lô tô xuất hiện như nhau."
         )
         legend.setObjectName("subtitle")
         legend.setWordWrap(True)
@@ -357,6 +362,22 @@ class MienNamPage(QTabWidget):
                 + (f"  Tổng cộng {summ['ok_days']:,} ngày, {summ['station_draws']:,} lượt đài.".replace(",", ".") if summ["ok_days"] else "")
             )
             self.chart.set_loto(counts, used, caption=f"{used} lượt số ({kind})")
+            self.chart.set_color_mode("expected")
+            if used and hasattr(self, "chi_sentence"):
+                chi = chi_square_uniform(counts, used, k_per_draw=1, n_balls=100)
+                mx = max(counts) if counts else 0
+                mn = min(counts) if counts else 0
+                hi = [f"{i:02d}" for i, c in enumerate(counts) if c == mx][:4]
+                lo = [f"{i:02d}" for i, c in enumerate(counts) if c == mn][:4]
+                extra = ""
+                if counts:
+                    extra = (
+                        f" Nhiều nhất: {', '.join(hi)} ({mx} lần)."
+                        f" Ít nhất: {', '.join(lo)} ({mn} lần)."
+                    )
+                self.chi_sentence.setText(chi["sentence"] + extra)
+            elif hasattr(self, "chi_sentence"):
+                self.chi_sentence.setText("")
         finally:
             if own:
                 conn.close()
