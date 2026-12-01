@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QRadioButton,
+    QSizePolicy,
     QStackedWidget,
     QTabWidget,
     QTableView,
@@ -170,12 +171,15 @@ class MainWindow(QMainWindow):
         self.status.setObjectName("status-line")
         self.status.setWordWrap(False)
         self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.status.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.status.setMinimumWidth(80)
+        self._status_full = "Đang tải dữ liệu…"
         self.update_notice = UpdateNotice()
+        self._controls = self._build_controls()
         status_row.addWidget(self.status, 1)
         status_row.addWidget(self.update_notice, 0)
+        status_row.addWidget(self._controls, 0)
         layout.addLayout(status_row)
-
-        self._controls = self._build_controls()
 
         self.stack = QStackedWidget()
         self.tabs = QTabWidget()
@@ -206,7 +210,6 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.tabs)
         self.stack.addWidget(self.mn_page)
         layout.addWidget(self.stack, 1)
-        self._place_controls()
         self._toast = UpdateToast(root)
 
         warn = QFrame()
@@ -221,7 +224,7 @@ class MainWindow(QMainWindow):
         self.reload()
 
     def _build_controls(self) -> QWidget:
-        """Bộ chọn trò và hai nút cập nhật — gắn góc phải hàng tab."""
+        """Bộ chọn trò và hai nút cập nhật — cùng hàng với dòng trạng thái, để hàng tab đủ rộng."""
         w = QWidget()
         w.setObjectName("header-controls")
         controls = QHBoxLayout(w)
@@ -244,12 +247,26 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.btn_update_today)
         return w
 
-    def _place_controls(self) -> None:
-        if getattr(self, "game", None) is not None and self.game.currentIndex() == 1:
-            self.mn_page.setCornerWidget(self._controls, Qt.TopRightCorner)
-        else:
-            self.tabs.setCornerWidget(self._controls, Qt.TopRightCorner)
+    def _set_status(self, text: str) -> None:
+        self._status_full = text or ""
+        self._elide_status()
 
+    def _elide_status(self) -> None:
+        if not hasattr(self, "status"):
+            return
+        raw = getattr(self, "_status_full", "") or ""
+        w = max(0, self.status.width() - 4)
+        if w <= 8:
+            self.status.setText(raw)
+            self.status.setToolTip("")
+            return
+        elided = self.status.fontMetrics().elidedText(raw, Qt.ElideRight, w)
+        self.status.setText(elided)
+        self.status.setToolTip(raw if elided != raw else "")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide_status()
 
     def _build_menu(self):
         bar = self.menuBar()
@@ -371,8 +388,9 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.chart)
         v.addWidget(chart_card, 0)
         self.chart_legend = QLabel(
+            "Trục đứng bắt đầu từ 0. Đường nét đứt: kỳ vọng nếu mọi số xuất hiện như nhau. "
             "Màu cam: cao hơn kỳ vọng đều. Xanh xám: thấp hơn kỳ vọng. "
-            "Xanh đậm: sát mức đều. Đường nét đứt: kỳ vọng nếu mọi số xuất hiện như nhau."
+            "Xanh đậm: sát mức đều."
         )
         self.chart_legend.setObjectName("subtitle")
         self.chart_legend.setWordWrap(True)
@@ -475,7 +493,6 @@ class MainWindow(QMainWindow):
 
     def _on_game(self, idx: int):
         self.stack.setCurrentIndex(1 if idx == 1 else 0)
-        self._place_controls()
         self._refresh_header()
 
     def _set_range(self, value):
@@ -499,7 +516,7 @@ class MainWindow(QMainWindow):
                     + f" kỳ đã lưu   ·   mới nhất {date_iso_to_vn(last['draw_date'])}   ·   "
                     f"kỳ {last['draw_id']}   ·   số: {nums}"
                 )
-                self.status.setText(self._mega_status)
+                self._set_status(self._mega_status)
                 span = ""
                 if first:
                     span = f"{date_iso_to_vn(first['draw_date'])} → {date_iso_to_vn(last['draw_date'])}"
@@ -512,7 +529,7 @@ class MainWindow(QMainWindow):
                 )
             else:
                 self._mega_status = "Chưa có dữ liệu. Bấm Cập nhật hoặc nhập tay."
-                self.status.setText(self._mega_status)
+                self._set_status(self._mega_status)
                 self.stats_sub.setText(f"CSDL: {self.db_path}")
             self._refresh_chart(conn)
         finally:
@@ -523,11 +540,11 @@ class MainWindow(QMainWindow):
 
     def _refresh_header(self):
         if getattr(self, "game", None) is not None and self.game.currentIndex() == 1 and hasattr(self, "mn_page"):
-            self.status.setText(self.mn_page.header_status())
+            self._set_status(self.mn_page.header_status())
             return
         # Mega: dùng lại số liệu vừa reload (không truy vấn lại nếu có _mega_status)
         if getattr(self, "_mega_status", None):
-            self.status.setText(self._mega_status)
+            self._set_status(self._mega_status)
 
     def _set_sort(self, _idx=None):
         if hasattr(self, "chart"):
@@ -671,7 +688,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "btn_update_today"):
             self.btn_update_today.setEnabled(False)
         if not silent:
-            self.status.setText("Đang cập nhật dữ liệu (chạy nền)…")
+            self._set_status("Đang cập nhật dữ liệu (chạy nền)…")
         self._silent_update = bool(silent)
         self._worker = UpdateWorker(self.db_path)
         self._worker.finished_ok.connect(self._on_update_ok)
@@ -719,7 +736,7 @@ class MainWindow(QMainWindow):
         if self._worker and self._worker.isRunning():
             return
         self._set_update_buttons(False, today_text="Đang kiểm tra…", upd_text="Cập nhật dữ liệu")
-        self.status.setText("Đang kiểm tra dữ liệu còn thiếu đến hôm nay…")
+        self._set_status("Đang kiểm tra dữ liệu còn thiếu đến hôm nay…")
         self._silent_update = False
         self._today_mode = True
         self._worker = UpdateTodayWorker(self.db_path)
@@ -730,9 +747,9 @@ class MainWindow(QMainWindow):
 
     def _on_today_progress(self, done, total, msg):
         if total:
-            self.status.setText(f"{msg}  ({done}/{total})")
+            self._set_status(f"{msg}  ({done}/{total})")
         else:
-            self.status.setText(msg or "Đang cập nhật…")
+            self._set_status(msg or "Đang cập nhật…")
 
     def _on_today_ok(self, result: dict):
         self._set_update_buttons(True, today_text="Cập nhật dữ liệu đến hôm nay")

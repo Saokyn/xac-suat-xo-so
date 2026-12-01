@@ -82,9 +82,9 @@ class FrequencyChart(QWidget):
         if self.n_units <= 0 or vmax <= 0:
             y_min, y_max = 0, 1
         else:
-            # lô tô (100 cột) luôn từ 0 cho dễ đọc
-            y_min = 0 if self.mode == "loto" or vmax <= 20 or self.n_units <= 200 else max(0, int(min(vmin, expected) * 0.75))
-            y_max = max(vmax, expected, y_min + 1) * 1.08
+            # Luôn bắt đầu từ 0 để không phóng đại chênh lệch nhỏ (kể cả Mega).
+            y_min = 0
+            y_max = max(vmax, expected, 1) * 1.08
 
         p.setFont(QFont("Noto Sans", 8))
         ticks = 4

@@ -211,8 +211,9 @@ class MienNamPage(QTabWidget):
         cl.addWidget(self.chart)
         v.addWidget(card, 0)
         legend = QLabel(
+            "Trục đứng bắt đầu từ 0. Đường nét đứt: kỳ vọng nếu mọi lô tô xuất hiện như nhau. "
             "Màu cam: cao hơn kỳ vọng đều. Xanh xám: thấp hơn kỳ vọng. "
-            "Xanh đậm: sát mức đều. Đường nét đứt: kỳ vọng nếu mọi lô tô xuất hiện như nhau."
+            "Xanh đậm: sát mức đều."
         )
         legend.setObjectName("subtitle")
         legend.setWordWrap(True)
