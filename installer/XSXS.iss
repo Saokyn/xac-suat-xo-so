@@ -2,10 +2,10 @@
 ; Cài theo người dùng (không cần admin) vào %LOCALAPPDATA%\Programs\XSXS
 ; Dữ liệu người dùng ở %LOCALAPPDATA%\XSXS — bộ cài và trình cập nhật không xoá khi cài đè.
 #ifndef AppVer
-  #define AppVer "1.6"
+  #define AppVer "1.7"
 #endif
 #ifndef AppVerFull
-  #define AppVerFull "1.6.0.0"
+  #define AppVerFull "1.7.0.0"
 #endif
 #ifndef DistDir
   #define DistDir "..\dist"
