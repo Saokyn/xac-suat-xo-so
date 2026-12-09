@@ -118,6 +118,11 @@ class VietlottGamePage(QTabWidget):
         self.history = PredictionHistoryView(db_path, default_game=game)
         self.addTab(self.history, "Lịch sử dự đoán")
         self.addTab(self._tab_data(), "Dữ liệu")
+        from xsxs.ui.stock_page import TAB_TITLE, StockModelPage
+
+        self.stock_page = StockModelPage(db_path, game)
+        self.stock_page.computed.connect(lambda _k: self.history.reload())
+        self.addTab(self.stock_page, TAB_TITLE)
         self.setCurrentIndex(2)
         self.currentChanged.connect(self._on_tab)
 
@@ -306,6 +311,7 @@ class VietlottGamePage(QTabWidget):
         if self.isVisible():
             self.recompute()
         self.history.reload()
+        self.stock_page.reload()
 
     def ensure_computed(self):
         if self.analysis is None and (self._worker is None or not self._worker.isRunning()):
@@ -333,6 +339,8 @@ class VietlottGamePage(QTabWidget):
     def _on_tab(self, idx: int):
         if idx == 4:
             self.history.reload()
+        if idx == 6:
+            self.stock_page.ensure_computed()
 
     def _on_ok(self, res):
         a, saved = res

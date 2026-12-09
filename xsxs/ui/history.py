@@ -138,15 +138,16 @@ class PredictionHistoryView(QWidget):
         self.count_note.setText(self.count_note.text() + (f"  Vừa đối chiếu thêm {n} dự đoán." if n else ""))
 
     def _refresh_models(self, conn, game):
-        if self._models_loaded_for == game:
-            return
-        self._models_loaded_for = game
         q = "SELECT DISTINCT model, model_label FROM prediction_log"
         args = []
         if game:
             q += " WHERE game=?"
             args.append(game)
         rows = conn.execute(q + " ORDER BY model", args).fetchall()
+        sig = (game, tuple(r["model"] for r in rows))
+        if self._models_loaded_for == sig:
+            return
+        self._models_loaded_for = sig
         prev = self.model_box.currentData()
         self.model_box.blockSignals(True)
         self.model_box.clear()

@@ -9,6 +9,7 @@ Phạm vi hiện tại: **Vietlott Mega 6/45**, **Xổ số miền Nam** và (t�
 - Nguồn: vietlott.vn (AjaxPro, thử trước — thường bị chặn ngoài VN) → bản sao GitHub `vietvudanh/vietlott-data` → ketquadientoan.com (6/55, 5/35). Mỗi trò có **nhập tay** (tab Dữ liệu).
 - 6/55, 5/35, Max 3D, 3D Pro có lịch sử gói kèm ứng dụng (chạy offline). Max 3D+ dùng chung kết quả Max 3D.
 - Mỗi trò: kiểm định ngẫu nhiên, thống kê mẫu hình, mô hình dự đoán, backtest walk-forward so với chọn ngẫu nhiên (p một phía). Kết quả backtest đến nay: **không mô hình nào tốt hơn ngẫu nhiên một cách đáng tin**.
+- **Mô hình chứng khoán** (tab mới mỗi trò, kể cả Mega và miền Nam): 6 mô hình kiểu phân tích kỹ thuật (MA, đà tăng, EWMA, hồi quy về trung bình, logistic, ridge — chỉ numpy) + đồng thuận chạy song song + «chọn mô hình tốt nhất» theo lồng walk-forward. Bảng điểm so với bốc ngẫu nhiên, p đã hiệu chỉnh Holm, kết luận bằng lời. Kết quả: **không mô hình nào tốt hơn ngẫu nhiên sau hiệu chỉnh**.
 - **Lịch sử dự đoán**: mỗi (trò, kỳ, mô hình) chỉ lưu bản đầu tiên; sau khi cập nhật, app điền kết quả thực tế và số trùng, và tóm tắt trung bình trùng so với ngẫu nhiên.
 
 Xuất bản: **Amli Kasa**. Không liên kết với Vietlott hay công ty xổ số nào. Xổ số được thiết kế ngẫu nhiên; thống kê chỉ mô tả các kỳ đã quay.

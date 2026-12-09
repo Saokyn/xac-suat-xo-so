@@ -110,6 +110,7 @@ class NextDrawCard(QFrame):
             item = self.groups_lay.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.hide()
                 w.deleteLater()
 
     def set_content(self, game: str, target: str, groups: list[tuple[str, list[str], str]],

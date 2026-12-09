@@ -205,6 +205,11 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.oracle_page, "Gieo quẻ / Rút bài")
         self.mega_history = PredictionHistoryView(self.db_path, default_game="mega", parent=self)
         self.tabs.addTab(self.mega_history, "Lịch sử dự đoán")
+        from xsxs.ui.stock_page import TAB_TITLE, StockModelPage
+
+        self.mega_stock = StockModelPage(self.db_path, "mega", parent=self)
+        self.mega_stock.computed.connect(lambda _k: self.mega_history.reload())
+        self.tabs.addTab(self.mega_stock, TAB_TITLE)
         self.tabs.setCurrentIndex(1)
         self.tabs.currentChanged.connect(self._on_mega_tab)
 
@@ -566,6 +571,8 @@ class MainWindow(QMainWindow):
             page.reload()
         if hasattr(self, "mega_history"):
             self.mega_history.reload()
+        if hasattr(self, "mega_stock"):
+            self.mega_stock.reload()
         self._refresh_header()
 
     def _refresh_header(self):
@@ -767,6 +774,8 @@ class MainWindow(QMainWindow):
             self.oracle_page.ensure_backtest()
         if idx == 6 and hasattr(self, "mega_history"):
             self.mega_history.reload()
+        if idx == 7 and hasattr(self, "mega_stock"):
+            self.mega_stock.ensure_computed()
 
     def start_update_today(self):
         if self._worker and self._worker.isRunning():

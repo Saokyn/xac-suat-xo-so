@@ -134,6 +134,11 @@ class MienNamPage(QTabWidget):
 
         self.history = PredictionHistoryView(self.db_path, default_game="mn_lo2", parent=self)
         self.addTab(self.history, "Lịch sử dự đoán")
+        from xsxs.ui.stock_page import TAB_TITLE, StockModelPage
+
+        self.stock_page = StockModelPage(self.db_path, "mn", parent=self)
+        self.stock_page.computed.connect(lambda _k: self.history.reload())
+        self.addTab(self.stock_page, TAB_TITLE)
         self.setCurrentIndex(1)
 
     def _on_tab(self, idx: int):
@@ -143,6 +148,8 @@ class MienNamPage(QTabWidget):
             self.oracle_page.ensure_backtest()
         if idx == 6 and hasattr(self, "history"):
             self.history.reload()
+        if idx == 7 and hasattr(self, "stock_page"):
+            self.stock_page.ensure_computed()
 
     def _conn(self):
         return connect(self.db_path)
@@ -296,6 +303,8 @@ class MienNamPage(QTabWidget):
         self._refresh_chart()
 
     def reload(self):
+        if hasattr(self, "stock_page"):
+            self.stock_page.reload()
         conn = self._conn()
         try:
             self.station_box.blockSignals(True)
